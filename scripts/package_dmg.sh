@@ -9,7 +9,7 @@ DMG_PATH="$DIST_DIR/$APP_NAME.dmg"
 
 # Auto-detect Developer ID Application identity unless SIGN_IDENTITY is provided
 SIGN_IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ {print $2; exit}')}"
-NOTARY_PROFILE="${NOTARY_PROFILE:-}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-aegisceptor-notary}"
 
 echo "=== 1. Building $APP_NAME.app & aegisdocs-mcp ==="
 "$ROOT_DIR/scripts/build_app.sh"
