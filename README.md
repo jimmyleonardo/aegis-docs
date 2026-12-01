@@ -8,6 +8,8 @@
 ![MCP Ready](https://img.shields.io/badge/MCP-16%20Tools-purple)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
+![AegisDocs Main Interface](docs/screenshots/aegisdocs-main.png)
+
 **AegisDocs** combines three developer workflows into one fast, native macOS application:
 
 1. **Dash-Style Documentation & Tutorial Browser** — Manage 13+ downloadable/removable documentation packs (Swift, SwiftUI, Android, Kotlin, Flutter, Python, Web/React/Next.js/TS, Go, Rust, Java, C/C++, PostgreSQL/SQLite/Firebase, Git/Docker/Kubernetes), search online tutorials (Apple Developer, Android Developers, Kotlin Docs, MDN, Medium, Dev.to, YouTube) inside multi-tab in-app browser tabs, save pages offline (`.webarchive`), and read in clean Reader Mode.
