@@ -51,6 +51,12 @@ struct QuickSearchSheet: View {
             ("act-new-bp", "New Project Blueprint", "Bundle support docs & checklist for a feature", "compass.drawing", "Action", {
                 store.createBlueprint()
             }),
+            ("act-new-course", "New Learning Course", "Create a step-by-step course with code & quizzes", "graduationcap", "Course", {
+                store.isPresentingNewCourseSheet = true
+            }),
+            ("act-docsets", "Download Docs Packs (Swift, Kotlin, Android...)", "Install or remove curated language documentation packs", "arrow.down.circle", "Packs", {
+                store.isShowingDocsetCatalog = true
+            }),
             ("act-graph", "Open Knowledge Graph", "Explore clusters & connections", "point.3.connected.trianglepath.dotted", "⌘G", {
                 store.openGraphTab()
             }),

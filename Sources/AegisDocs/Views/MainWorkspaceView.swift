@@ -25,6 +25,7 @@ enum LibraryCategoryFilter: String, CaseIterable, Identifiable {
     case courses = "Courses"
     case local = "Local .md"
     case saved = "Bookmarks"
+    case packs = "Docs Packs"
 
     var id: String { rawValue }
 }
@@ -903,7 +904,7 @@ struct MainWorkspaceView: View {
             case .notes: matchesTab = (item.kind == .note)
             case .snippets: matchesTab = (item.kind == .snippet || item.kind == .cheatSheet)
             case .saved: matchesTab = (item.kind == .url)
-            case .courses, .local: matchesTab = false
+            case .courses, .local, .packs: matchesTab = false
             }
             guard matchesTab else { return false }
             if query.isEmpty { return true }
@@ -946,29 +947,52 @@ struct MainWorkspaceView: View {
                     }
                     .buttonStyle(AegisPrimaryButtonStyle())
                 } else {
-                    Button {
-                        isCreatingFolder = true
-                    } label: {
-                        Label("New Folder", systemImage: "folder.badge.plus")
-                    }
-                    .buttonStyle(AegisSecondaryButtonStyle())
+                    if libraryFilter == .courses {
+                        Button {
+                            store.isShowingDocsetCatalog = true
+                        } label: {
+                            Label("Docs Packs", systemImage: "arrow.down.circle")
+                        }
+                        .buttonStyle(AegisSecondaryButtonStyle())
 
-                    Button {
-                        store.newItemPresetKind = .snippet
-                        store.newItemPresetURL = nil
-                        store.newItemPresetTitle = nil
-                        store.isPresentingNewItemSheet = true
-                    } label: {
-                        Label("New Snippet", systemImage: "chevron.left.forwardslash.chevron.right")
-                    }
-                    .buttonStyle(AegisSecondaryButtonStyle())
+                        Button {
+                            store.isPresentingNewCourseSheet = true
+                        } label: {
+                            Label("New Course", systemImage: "graduationcap")
+                        }
+                        .buttonStyle(AegisPrimaryButtonStyle())
+                    } else {
+                        Button {
+                            store.isShowingDocsetCatalog = true
+                        } label: {
+                            Label("Docs Packs", systemImage: "arrow.down.circle")
+                        }
+                        .buttonStyle(AegisSecondaryButtonStyle())
 
-                    Button {
-                        store.createInstantMarkdownNote(folderName: selectedFolderName)
-                    } label: {
-                        Label("New Note", systemImage: "square.and.pencil")
+                        Button {
+                            isCreatingFolder = true
+                        } label: {
+                            Label("New Folder", systemImage: "folder.badge.plus")
+                        }
+                        .buttonStyle(AegisSecondaryButtonStyle())
+
+                        Button {
+                            store.newItemPresetKind = .snippet
+                            store.newItemPresetURL = nil
+                            store.newItemPresetTitle = nil
+                            store.isPresentingNewItemSheet = true
+                        } label: {
+                            Label("New Snippet", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                        .buttonStyle(AegisSecondaryButtonStyle())
+
+                        Button {
+                            store.createInstantMarkdownNote(folderName: selectedFolderName)
+                        } label: {
+                            Label("New Note", systemImage: "square.and.pencil")
+                        }
+                        .buttonStyle(AegisPrimaryButtonStyle())
                     }
-                    .buttonStyle(AegisPrimaryButtonStyle())
                 }
             }
 
@@ -1010,41 +1034,71 @@ struct MainWorkspaceView: View {
                         }
                     }
 
-                // Empty State (Friendly Onboarding)
-                if filteredItems.isEmpty && filteredCourses.isEmpty && filteredLocal.isEmpty {
+                // Inline Curated Docs Packs (Swift, Java, Kotlin, Android, Python, Go, Rust...)
+                if libraryFilter == .packs {
+                    inlineDocsPacksView(query: query)
+                } else if filteredItems.isEmpty && filteredCourses.isEmpty && filteredLocal.isEmpty {
                     VStack(spacing: 16) {
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: 64, height: 64)
-                        Text("Start Your Knowledge Base")
-                            .font(.title3.bold())
-                        Text("Create a Markdown note, link a local .md folder, or install a starter Docs Pack.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 380)
-                        HStack(spacing: 12) {
-                            Button {
-                                store.createInstantMarkdownNote()
-                            } label: {
-                                Label("New Markdown Note", systemImage: "square.and.pencil")
-                            }
-                            .buttonStyle(AegisPrimaryButtonStyle())
+                        if libraryFilter == .courses {
+                            Image(systemName: "graduationcap")
+                                .font(.system(size: 44))
+                                .foregroundStyle(accentViolet)
+                            Text("No Learning Courses Yet")
+                                .font(.title3.bold())
+                            Text("Create a step-by-step course manually with runnable code & quizzes, or ask your AI via MCP to generate one.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 420)
+                            HStack(spacing: 12) {
+                                Button {
+                                    store.isPresentingNewCourseSheet = true
+                                } label: {
+                                    Label("New Learning Course", systemImage: "graduationcap")
+                                }
+                                .buttonStyle(AegisPrimaryButtonStyle())
 
-                            Button {
-                                store.loadDemoWorkspace()
-                            } label: {
-                                Label("Load Demo Workspace", systemImage: "sparkles")
+                                Button {
+                                    store.isShowingMCPSetup = true
+                                } label: {
+                                    Label("Generate via MCP", systemImage: "antenna.radiowaves.left.and.right")
+                                }
+                                .buttonStyle(AegisSecondaryButtonStyle())
                             }
-                            .buttonStyle(AegisSecondaryButtonStyle())
+                        } else {
+                            Image(nsImage: NSApp.applicationIconImage)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: 64, height: 64)
+                            Text("Start Your Knowledge Base")
+                                .font(.title3.bold())
+                            Text("Create a Markdown note, download Swift/Kotlin/Android Docs Packs, or load the Demo Workspace.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 420)
+                            HStack(spacing: 12) {
+                                Button {
+                                    store.createInstantMarkdownNote()
+                                } label: {
+                                    Label("New Markdown Note", systemImage: "square.and.pencil")
+                                }
+                                .buttonStyle(AegisPrimaryButtonStyle())
 
-                            Button {
-                                store.linkLocalFolderViaPanel()
-                            } label: {
-                                Label("Link Local Folder", systemImage: "folder.badge.plus")
+                                Button {
+                                    store.isShowingDocsetCatalog = true
+                                } label: {
+                                    Label("Docs Packs (Swift, Kotlin...)", systemImage: "arrow.down.circle")
+                                }
+                                .buttonStyle(AegisSecondaryButtonStyle())
+
+                                Button {
+                                    store.loadDemoWorkspace()
+                                } label: {
+                                    Label("Load Demo Workspace", systemImage: "sparkles")
+                                }
+                                .buttonStyle(AegisSecondaryButtonStyle())
                             }
-                            .buttonStyle(AegisSecondaryButtonStyle())
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -1157,6 +1211,89 @@ struct MainWorkspaceView: View {
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private func inlineDocsPacksView(query: String) -> some View {
+        let packs = DocsetCatalog.allPacks.filter { pack in
+            if query.isEmpty { return true }
+            return pack.name.lowercased().contains(query)
+                || pack.subtitle.lowercased().contains(query)
+                || pack.category.rawValue.lowercased().contains(query)
+        }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Install or remove curated language documentation packs (Swift, Java, Kotlin, Android, Python, Go, Rust, SQL, DevOps...)")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            LazyVStack(spacing: 8) {
+                ForEach(packs) { pack in
+                    let installed = store.isPackInstalled(pack)
+                    let count = store.installedCount(in: pack)
+                    HStack(spacing: 14) {
+                        Image(systemName: pack.category.systemImage)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(pack.category.accentColor)
+                            .frame(width: 38, height: 38)
+                            .background(pack.category.accentColor.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(pack.name)
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("\(pack.items.count) docs")
+                                    .font(.caption2.monospaced())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(AegisDS.subtleFill)
+                                    .foregroundStyle(.secondary)
+                                    .clipShape(Capsule())
+                                if installed {
+                                    Text("Installed")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.green.opacity(0.15))
+                                        .foregroundStyle(.green)
+                                        .clipShape(Capsule())
+                                } else if count > 0 {
+                                    Text("\(count)/\(pack.items.count)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            Text(pack.subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer()
+
+                        if installed {
+                            Button {
+                                store.uninstallPack(pack)
+                            } label: {
+                                Label("Remove", systemImage: "trash")
+                            }
+                            .buttonStyle(AegisSecondaryButtonStyle())
+                        } else {
+                            Button {
+                                store.installPack(pack)
+                            } label: {
+                                Label("Add Pack", systemImage: "plus")
+                            }
+                            .buttonStyle(AegisPrimaryButtonStyle())
+                        }
+                    }
+                    .padding(14)
+                    .background(AegisDS.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+                }
+            }
+        }
     }
 
     private func libraryDocListRow(_ item: DocItem) -> some View {
