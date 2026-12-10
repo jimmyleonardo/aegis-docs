@@ -13,15 +13,15 @@ final class ForceGraphSimulation {
     var clusterCenters: [String: CGPoint] = [:]
     var alpha: CGFloat = 1.0
 
-    // Physics parameters (Obsidian-style tunable forces)
-    var repelForce: CGFloat = 2400
-    var linkDistance: CGFloat = 95
-    var clusterGravity: CGFloat = 0.055
-    var centerGravity: CGFloat = 0.012
+    // Physics parameters (Obsidian-style tunable forces — spacious & breathable)
+    var repelForce: CGFloat = 3400
+    var linkDistance: CGFloat = 128
+    var clusterGravity: CGFloat = 0.048
+    var centerGravity: CGFloat = 0.010
 
     func sync(with snapshot: GraphSnapshot) {
         let clusterCount = max(1, snapshot.clusters.count)
-        let ringRadius: CGFloat = clusterCount <= 1 ? 0 : min(260, CGFloat(clusterCount) * 44)
+        let ringRadius: CGFloat = clusterCount <= 1 ? 0 : min(320, CGFloat(clusterCount) * 68)
 
         var newClusterCenters: [String: CGPoint] = [:]
         for (idx, cluster) in snapshot.clusters.enumerated() {
@@ -155,7 +155,7 @@ struct KnowledgeGraphView: View {
     // Viewport camera
     @State private var panOffset: CGSize = .zero
     @State private var dragStartPan: CGSize = .zero
-    @State private var zoomScale: CGFloat = 1.0
+    @State private var zoomScale: CGFloat = 0.80
     @State private var canvasSize: CGSize = CGSize(width: 900, height: 650)
 
     // Interaction state
@@ -318,12 +318,14 @@ struct KnowledgeGraphView: View {
                         if let selID = selectedNodeID, let node = snapshot.nodesByID[selID] {
                             selectedNodeHUD(node)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if !snapshot.nodes.isEmpty {
+                            relationLegendOverlay
                         }
                         Spacer()
-                        AegisZoomControl(zoomScale: $zoomScale) {
+                        AegisZoomControl(zoomScale: $zoomScale, minZoom: 0.20, maxZoom: 2.5) {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 panOffset = .zero
-                                zoomScale = 1.0
+                                zoomScale = 0.80
                             }
                         }
                     }
@@ -368,7 +370,6 @@ struct KnowledgeGraphView: View {
                 let highlighted = highlightedNodeIDs
 
                 Canvas { context, size in
-                    drawSubtleGrid(context: &context, size: size)
                     if showClusterHulls {
                         drawClusterHulls(context: &context, size: size, visible: visible, highlighted: highlighted)
                     }
@@ -448,7 +449,7 @@ struct KnowledgeGraphView: View {
             .gesture(
                 MagnifyGesture()
                     .onChanged { val in
-                        zoomScale = max(0.35, min(2.8, val.magnification))
+                        zoomScale = max(0.20, min(2.5, val.magnification))
                     }
             )
         }
@@ -484,8 +485,8 @@ struct KnowledgeGraphView: View {
     }
 
     private func nodeRadius(for node: KnowledgeNode) -> CGFloat {
-        let base: CGFloat = node.kind == .learningPath ? 10.5 : 7.5
-        return min(19, base + CGFloat(node.degree) * 1.15)
+        let base: CGFloat = node.kind == .learningPath ? 7.5 : 5.5
+        return min(13.5, base + CGFloat(node.degree) * 0.75)
     }
 
     private func drawSubtleGrid(context: inout GraphicsContext, size: CGSize) {
@@ -524,37 +525,49 @@ struct KnowledgeGraphView: View {
             let avgX = memberPositions.map(\.x).reduce(0, +) / CGFloat(memberPositions.count)
             let avgY = memberPositions.map(\.y).reduce(0, +) / CGFloat(memberPositions.count)
             let center = CGPoint(x: avgX, y: avgY)
-            let maxDist = memberPositions.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 30
-            let hullRadius = max(54 * zoomScale, maxDist + 38 * zoomScale)
+            let maxDist = memberPositions.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 36
+            let hullRadius = max(72 * zoomScale, maxDist + 56 * zoomScale)
 
             let isDimmed = highlighted != nil && cluster.nodeIDs.allSatisfy { !(highlighted?.contains($0) ?? false) }
-            let opacityScale: Double = isDimmed ? 0.25 : 1.0
+            let opacityScale: Double = isDimmed ? 0.22 : 1.0
 
+            // Soft radial nebula glow (no harsh dashed circle!)
             let hullRect = CGRect(
                 x: center.x - hullRadius,
                 y: center.y - hullRadius,
                 width: hullRadius * 2,
                 height: hullRadius * 2
             )
+            let nebula = Gradient(stops: [
+                .init(color: cluster.color.opacity((isDark ? 0.14 : 0.11) * opacityScale), location: 0.0),
+                .init(color: cluster.color.opacity((isDark ? 0.05 : 0.04) * opacityScale), location: 0.65),
+                .init(color: cluster.color.opacity(0.0), location: 1.0)
+            ])
             context.fill(
                 Path(ellipseIn: hullRect),
-                with: .color(cluster.color.opacity(0.065 * opacityScale))
-            )
-            context.stroke(
-                Path(ellipseIn: hullRect),
-                with: .color(cluster.color.opacity(0.22 * opacityScale)),
-                style: StrokeStyle(lineWidth: 1, dash: [5, 5])
+                with: .radialGradient(nebula, center: center, startRadius: 4, endRadius: hullRadius)
             )
 
-            // Cluster title label at top of hull
-            let labelText = Text(cluster.name.uppercased())
-                .font(.system(size: max(9, min(12, 10.5 * zoomScale)), weight: .bold, design: .rounded))
-                .foregroundStyle(cluster.color.opacity(0.82 * opacityScale))
-            context.draw(
-                labelText,
-                at: CGPoint(x: center.x, y: center.y - hullRadius + 14),
-                anchor: .center
+            // Crisp floating cluster pill badge at top of aura
+            let titleStr = cluster.name.uppercased()
+            let badgeW = max(74, CGFloat(titleStr.count) * 6.5 + 24)
+            let badgeH: CGFloat = 20
+            let badgeCenter = CGPoint(x: center.x, y: center.y - hullRadius * 0.72)
+            let badgeRect = CGRect(x: badgeCenter.x - badgeW / 2, y: badgeCenter.y - badgeH / 2, width: badgeW, height: badgeH)
+
+            context.fill(
+                Path(roundedRect: badgeRect, cornerRadius: 10),
+                with: .color((isDark ? Color.black : Color.white).opacity(0.55 * opacityScale))
             )
+            context.stroke(
+                Path(roundedRect: badgeRect, cornerRadius: 10),
+                with: .color(cluster.color.opacity(0.42 * opacityScale)),
+                lineWidth: 1
+            )
+            let labelText = Text(titleStr)
+                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .foregroundStyle(cluster.color.opacity(0.95 * opacityScale))
+            context.draw(labelText, at: badgeCenter, anchor: .center)
         }
     }
 
@@ -578,50 +591,79 @@ struct KnowledgeGraphView: View {
             let isDirectlyFocused = (focusID != nil) && (edge.sourceID == focusID || edge.targetID == focusID)
             let isDimmed = (highlighted != nil) && !isDirectlyFocused
 
+            // Subtle quadratic Bezier curve so edges look organic & never overlap stiffly
+            let dx = pB.x - pA.x
+            let dy = pB.y - pA.y
+            let dist = max(1, hypot(dx, dy))
+            let curveSign: CGFloat = (edge.sourceID < edge.targetID) ? 1.0 : -1.0
+            let curvature: CGFloat = edge.isImplicit ? 0.0 : min(26, dist * 0.12) * curveSign
+            let ctrl = CGPoint(
+                x: (pA.x + pB.x) / 2 - (dy / dist) * curvature,
+                y: (pA.y + pB.y) / 2 + (dx / dist) * curvature
+            )
+
             var path = Path()
             path.move(to: pA)
-            path.addLine(to: pB)
+            path.addQuadCurve(to: pB, control: ctrl)
 
-            let lineWidth: CGFloat = isDirectlyFocused ? 2.2 : (edge.isImplicit ? 0.9 : 1.5)
+            let lineWidth: CGFloat = isDirectlyFocused ? 2.4 : (edge.isImplicit ? 0.85 : 1.55)
             let edgeColor: Color
             if isDirectlyFocused {
-                edgeColor = edge.relation.color.opacity(0.92)
+                edgeColor = edge.relation.color.opacity(0.95)
             } else if isDimmed {
-                edgeColor = isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.05)
+                edgeColor = isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.04)
             } else {
                 edgeColor = edge.isImplicit
-                    ? (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.14))
-                    : edge.relation.color.opacity(isDark ? 0.55 : 0.72)
+                    ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.10))
+                    : edge.relation.color.opacity(isDark ? 0.62 : 0.72)
+            }
+
+            // Soft outer glow on focused edges
+            if isDirectlyFocused && !edge.isImplicit {
+                context.stroke(path, with: .color(edge.relation.color.opacity(0.28)), lineWidth: 6)
             }
 
             if edge.isImplicit {
-                context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: lineWidth, dash: [3, 4]))
+                context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: lineWidth, dash: [3, 5]))
             } else {
-                context.stroke(path, with: .color(edgeColor), lineWidth: lineWidth)
+                context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
             }
 
-            // Direction arrowhead on explicit edges
+            // Sleek directional chevron along the Bezier tangent near target
             if !edge.isImplicit && !isDimmed {
-                let angle = atan2(pB.y - pA.y, pB.x - pA.x)
-                let targetNode = snapshot.nodesByID[edge.targetID]
-                let offset = (targetNode.map { nodeRadius(for: $0) } ?? 8) * zoomScale + 4
-                let tip = CGPoint(x: pB.x - cos(angle) * offset, y: pB.y - sin(angle) * offset)
-                let arrowLen: CGFloat = 7
+                let t: CGFloat = 0.82
+                let mt = 1 - t
+                let pt = CGPoint(
+                    x: mt * mt * pA.x + 2 * mt * t * ctrl.x + t * t * pB.x,
+                    y: mt * mt * pA.y + 2 * mt * t * ctrl.y + t * t * pB.y
+                )
+                let tx = 2 * mt * (ctrl.x - pA.x) + 2 * t * (pB.x - ctrl.x)
+                let ty = 2 * mt * (ctrl.y - pA.y) + 2 * t * (pB.y - ctrl.y)
+                let angle = atan2(ty, tx)
+                let arrowLen: CGFloat = isDirectlyFocused ? 7.5 : 6.0
                 var arrow = Path()
-                arrow.move(to: tip)
-                arrow.addLine(to: CGPoint(x: tip.x - arrowLen * cos(angle - .pi / 6), y: tip.y - arrowLen * sin(angle - .pi / 6)))
-                arrow.addLine(to: CGPoint(x: tip.x - arrowLen * cos(angle + .pi / 6), y: tip.y - arrowLen * sin(angle + .pi / 6)))
-                arrow.closeSubpath()
-                context.fill(arrow, with: .color(edgeColor))
+                arrow.move(to: pt)
+                arrow.addLine(to: CGPoint(x: pt.x - arrowLen * cos(angle - .pi / 5.5), y: pt.y - arrowLen * sin(angle - .pi / 5.5)))
+                arrow.move(to: pt)
+                arrow.addLine(to: CGPoint(x: pt.x - arrowLen * cos(angle + .pi / 5.5), y: pt.y - arrowLen * sin(angle + .pi / 5.5)))
+                context.stroke(arrow, with: .color(edgeColor), style: StrokeStyle(lineWidth: isDirectlyFocused ? 2.0 : 1.5, lineCap: .round))
             }
 
-            // Optional edge relation label
-            if (showEdgeLabels || isDirectlyFocused) && !edge.isImplicit && zoomScale > 0.65 {
-                let mid = CGPoint(x: (pA.x + pB.x) / 2, y: (pA.y + pB.y) / 2)
-                let label = Text(edge.relation.displayName)
-                    .font(.system(size: 9, weight: .semibold))
+            // Clean relation pill on focused edges or when labels toggled on
+            if (showEdgeLabels || isDirectlyFocused) && !edge.isImplicit && zoomScale > 0.55 {
+                let mid = CGPoint(
+                    x: 0.25 * pA.x + 0.5 * ctrl.x + 0.25 * pB.x,
+                    y: 0.25 * pA.y + 0.5 * ctrl.y + 0.25 * pB.y
+                )
+                let txt = edge.relation.displayName
+                let pillW = CGFloat(txt.count) * 5.6 + 12
+                let pillRect = CGRect(x: mid.x - pillW / 2, y: mid.y - 8, width: pillW, height: 16)
+                context.fill(Path(roundedRect: pillRect, cornerRadius: 6), with: .color(panelBg.opacity(0.92)))
+                context.stroke(Path(roundedRect: pillRect, cornerRadius: 6), with: .color(edgeColor.opacity(0.6)), lineWidth: 0.8)
+                let label = Text(txt)
+                    .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(edgeColor)
-                context.draw(label, at: CGPoint(x: mid.x, y: mid.y - 6), anchor: .center)
+                context.draw(label, at: mid, anchor: .center)
             }
         }
     }
@@ -642,37 +684,85 @@ struct KnowledgeGraphView: View {
             let isDimmed = (highlighted != nil) && !(highlighted?.contains(node.id) ?? false)
 
             let clusterColor = snapshot.clustersByID[node.clusterID]?.color ?? node.kind.defaultColor
-            let opacity: Double = isDimmed ? 0.16 : 1.0
+            let opacity: Double = isDimmed ? 0.14 : 1.0
 
-            // Outer glow for selected / hovered / hub nodes
-            if isSelected || isHovered || (!isDimmed && node.degree >= 6) {
-                let glowR = radius + (isSelected || isHovered ? 7 : 4)
+            // Ambient radial bloom for hubs, hovered, or selected nodes
+            if isSelected || isHovered || (!isDimmed && node.degree >= 4) {
+                let bloomR = radius * (isSelected || isHovered ? 3.2 : 2.3)
+                let bloom = Gradient(stops: [
+                    .init(color: clusterColor.opacity(isSelected || isHovered ? 0.42 : 0.22), location: 0.0),
+                    .init(color: clusterColor.opacity(0.0), location: 1.0)
+                ])
                 context.fill(
-                    Path(ellipseIn: CGRect(x: pos.x - glowR, y: pos.y - glowR, width: glowR * 2, height: glowR * 2)),
-                    with: .color(clusterColor.opacity(isSelected || isHovered ? 0.35 : 0.18))
+                    Path(ellipseIn: CGRect(x: pos.x - bloomR, y: pos.y - bloomR, width: bloomR * 2, height: bloomR * 2)),
+                    with: .radialGradient(bloom, center: pos, startRadius: radius * 0.5, endRadius: bloomR)
                 )
             }
 
+            // Jewel-like orb fill with subtle specular gradient
             let circleRect = CGRect(x: pos.x - radius, y: pos.y - radius, width: radius * 2, height: radius * 2)
-            context.fill(Path(ellipseIn: circleRect), with: .color(clusterColor.opacity(opacity)))
-
-            if isSelected || isHovered {
-                context.stroke(
-                    Path(ellipseIn: circleRect),
-                    with: .color(fgPrimary),
-                    lineWidth: 2
+            let orbGrad = Gradient(colors: [
+                Color.white.opacity(0.42 * opacity),
+                clusterColor.opacity(opacity)
+            ])
+            context.fill(
+                Path(ellipseIn: circleRect),
+                with: .radialGradient(
+                    orbGrad,
+                    center: CGPoint(x: pos.x - radius * 0.28, y: pos.y - radius * 0.28),
+                    startRadius: 0.5,
+                    endRadius: radius * 1.35
                 )
-            }
+            )
 
-            // Node title label (Obsidian shows labels cleanly based on zoom/focus)
-            let shouldShowLabel = isSelected || isHovered || (!isDimmed && (zoomScale >= 0.78 || node.degree >= 4))
+            // Crisp ring stroke
+            context.stroke(
+                Path(ellipseIn: circleRect),
+                with: .color(isSelected || isHovered ? fgPrimary : Color.white.opacity(isDark ? 0.28 * opacity : 0.65 * opacity)),
+                lineWidth: isSelected || isHovered ? 2.0 : 1.0
+            )
+
+            // Node title label (crisp pill on hover/select, clean text otherwise)
+            let shouldShowLabel = isSelected || isHovered || (!isDimmed && (zoomScale >= 0.68 || node.degree >= 4))
             if shouldShowLabel {
                 let shortTitle = node.title.count > 26 ? String(node.title.prefix(24)) + "…" : node.title
+                let labelPt = CGPoint(x: pos.x, y: pos.y + radius + 13)
+
+                if isSelected || isHovered {
+                    let pillW = CGFloat(shortTitle.count) * 6.8 + 16
+                    let pillRect = CGRect(x: labelPt.x - pillW / 2, y: labelPt.y - 10, width: pillW, height: 20)
+                    context.fill(Path(roundedRect: pillRect, cornerRadius: 7), with: .color(panelBg.opacity(0.95)))
+                    context.stroke(Path(roundedRect: pillRect, cornerRadius: 7), with: .color(clusterColor.opacity(0.7)), lineWidth: 1)
+                }
+
                 let label = Text(shortTitle)
-                    .font(.system(size: isSelected || isHovered ? 12 : 10.5, weight: isSelected || isHovered ? .semibold : .regular))
-                    .foregroundStyle(fgPrimary.opacity(isSelected || isHovered ? 0.98 : (isDimmed ? 0.15 : 0.8)))
-                context.draw(label, at: CGPoint(x: pos.x, y: pos.y + radius + 10), anchor: .center)
+                    .font(.system(size: isSelected || isHovered ? 11.5 : 10.5, weight: isSelected || isHovered ? .semibold : .medium))
+                    .foregroundStyle(fgPrimary.opacity(isSelected || isHovered ? 0.98 : (isDimmed ? 0.14 : 0.82)))
+                context.draw(label, at: labelPt, anchor: .center)
             }
+        }
+    }
+
+    private var relationLegendOverlay: some View {
+        HStack(spacing: 12) {
+            legendDot("Depends On", color: EdgeRelationType.dependsOn.color)
+            legendDot("Implements", color: EdgeRelationType.implements.color)
+            legendDot("[[WikiLink]]", color: EdgeRelationType.wikiLink.color)
+            legendDot("Supersedes", color: EdgeRelationType.supersedes.color)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: AegisDS.buttonHeight)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+        .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+    }
+
+    private func legendDot(_ title: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
         }
     }
 

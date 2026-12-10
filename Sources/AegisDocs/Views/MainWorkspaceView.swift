@@ -40,6 +40,9 @@ struct MainWorkspaceView: View {
     @State private var newFolderNameInput: String = ""
     @State private var isSidebarVisible: Bool = true
     @State private var isInspectorVisible: Bool = false
+    @State private var isShowingOnboarding: Bool = false
+    @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
+    @AppStorage("AegisDocs.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
 
     private var accentViolet: Color { AegisThemeManager.shared.accentColor }
 
@@ -194,6 +197,7 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $store.isShowingQuickSearch) { QuickSearchSheet() }
         .sheet(isPresented: $store.isShowingThemeSettings) { ThemeSettingsSheet() }
         .sheet(isPresented: $store.updater.isShowingUpdateSheet) { AppUpdateSheet() }
+        .sheet(isPresented: $isShowingOnboarding) { OnboardingWizardSheet() }
         .sheet(isPresented: $store.isPresentingNewItemSheet) {
             ItemEditorSheet(
                 existingItem: nil,
@@ -261,6 +265,9 @@ struct MainWorkspaceView: View {
         }
         .onAppear {
             store.applyCurrentTheme()
+            if !hasCompletedOnboarding {
+                isShowingOnboarding = true
+            }
         }
     }
 
@@ -598,7 +605,7 @@ struct MainWorkspaceView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Panduan & Penjelasan Fitur (⌘?)")
+                .help("Help & Feature Guide (⌘?)")
 
                 Menu {
                     Section("Quick Capture") {
@@ -657,6 +664,14 @@ struct MainWorkspaceView: View {
                     }
 
                     Section("Tools") {
+                        Button {
+                            selectedSpace = .library
+                            selectedFolderName = nil
+                            store.activeTabID = nil
+                            store.loadDemoWorkspace()
+                        } label: {
+                            Label("Load Demo Workspace (Mock Docs)", systemImage: "sparkles.rectangle.stack")
+                        }
                         Button {
                             selectedSpace = .library
                             store.openDashboardTab()
@@ -728,6 +743,11 @@ struct MainWorkspaceView: View {
                             store.updater.hasUpdateAvailable ? "Update Available!" : "Check for Updates...",
                             systemImage: "arrow.triangle.2.circlepath"
                         )
+                    }
+                    Button {
+                        isShowingOnboarding = true
+                    } label: {
+                        Label("Welcome Wizard (Quick Tour)", systemImage: "hand.wave")
                     }
                     Button {
                         store.isShowingHelp = true
@@ -954,19 +974,39 @@ struct MainWorkspaceView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: AegisDS.sectionSpacing) {
-                    // Unified Filter Bar (Exact 34pt Height & 9pt Radius)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(LibraryCategoryFilter.allCases) { f in
-                                AegisFilterPillButton(
-                                    title: f.rawValue,
-                                    isSelected: libraryFilter == f
-                                ) {
-                                    withAnimation(.easeInOut(duration: 0.14)) {
-                                        libraryFilter = f
+                    // Unified Filter Bar + Grid/List View Toggle (Exact 34pt Height & 9pt Radius)
+                    HStack(spacing: 10) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(LibraryCategoryFilter.allCases) { f in
+                                    AegisFilterPillButton(
+                                        title: f.rawValue,
+                                        isSelected: libraryFilter == f
+                                    ) {
+                                        withAnimation(.easeInOut(duration: 0.14)) {
+                                            libraryFilter = f
+                                        }
                                     }
                                 }
                             }
+                        }
+
+                        HStack(spacing: 4) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.14)) { isListView = false }
+                            } label: {
+                                Image(systemName: "square.grid.2x2")
+                            }
+                            .buttonStyle(AegisIconButtonStyle(tint: !isListView ? accentViolet : .secondary))
+                            .help("Grid View")
+
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.14)) { isListView = true }
+                            } label: {
+                                Image(systemName: "list.bullet")
+                            }
+                            .buttonStyle(AegisIconButtonStyle(tint: isListView ? accentViolet : .secondary))
+                            .help("List View")
                         }
                     }
 
@@ -993,6 +1033,13 @@ struct MainWorkspaceView: View {
                             .buttonStyle(AegisPrimaryButtonStyle())
 
                             Button {
+                                store.loadDemoWorkspace()
+                            } label: {
+                                Label("Load Demo Workspace", systemImage: "sparkles")
+                            }
+                            .buttonStyle(AegisSecondaryButtonStyle())
+
+                            Button {
                                 store.linkLocalFolderViaPanel()
                             } label: {
                                 Label("Link Local Folder", systemImage: "folder.badge.plus")
@@ -1003,11 +1050,19 @@ struct MainWorkspaceView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 48)
                 } else {
-                    // Notes & Saved Docs Grid
+                    // Notes & Saved Docs (Grid OR List)
                     if !filteredItems.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 360), spacing: 14)], spacing: 14) {
-                            ForEach(filteredItems) { item in
-                                libraryDocCard(item)
+                        if isListView {
+                            LazyVStack(spacing: 6) {
+                                ForEach(filteredItems) { item in
+                                    libraryDocListRow(item)
+                                }
+                            }
+                        } else {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 360), spacing: AegisDS.gridSpacing)], spacing: AegisDS.gridSpacing) {
+                                ForEach(filteredItems) { item in
+                                    libraryDocCard(item)
+                                }
                             }
                         }
                     }
@@ -1102,6 +1157,144 @@ struct MainWorkspaceView: View {
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private func libraryDocListRow(_ item: DocItem) -> some View {
+        let allTags = Array(Set(item.tags + KnowledgeGraphEngine.extractInlineTags(from: item.notesMarkdown))).sorted()
+
+        return Button {
+            store.openInTab(item)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: outlineIcon(for: item.kind))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(item.kind.badgeColor)
+                    .frame(width: 22, height: 22)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 12)
+
+                HStack(spacing: 6) {
+                    if let folder = item.folderName, !folder.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 9))
+                            Text(folder)
+                                .font(.caption2)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(AegisDS.subtleFill)
+                        .foregroundStyle(.secondary)
+                        .clipShape(Capsule())
+                    }
+
+                    if let st = item.docStatus {
+                        Text(st.rawValue)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(st.color.opacity(0.15))
+                            .foregroundStyle(st.color)
+                            .clipShape(Capsule())
+                    }
+
+                    ForEach(allTags.prefix(2), id: \.self) { tag in
+                        Text("#\(tag)")
+                            .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(AegisDS.subtleFill)
+                            .foregroundStyle(.secondary)
+                            .clipShape(Capsule())
+                    }
+
+                    Text(item.kind.shortLabel)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(item.kind.badgeColor)
+                        .frame(width: 48, alignment: .trailing)
+
+                    if item.isFavorite {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AegisDS.cardFill)
+            .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+            .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            libraryDocContextMenu(item)
+        }
+    }
+
+    @ViewBuilder
+    private func libraryDocContextMenu(_ item: DocItem) -> some View {
+        Button {
+            selectedSpace = .library
+            store.openInSplitView(item)
+        } label: {
+            Label("Open Side-by-Side (Split View)", systemImage: "rectangle.split.2x1")
+        }
+        Menu("Move to Folder") {
+            Button {
+                store.moveItem(item, toFolder: nil)
+            } label: {
+                Label(item.folderName == nil ? "None ✓" : "None (Unfiled)", systemImage: "tray")
+            }
+            if !store.allFolderNames.isEmpty {
+                Divider()
+                ForEach(store.allFolderNames, id: \.self) { folder in
+                    Button {
+                        store.moveItem(item, toFolder: folder)
+                    } label: {
+                        Label(item.folderName == folder ? "\(folder) ✓" : folder, systemImage: "folder")
+                    }
+                }
+            }
+            Divider()
+            Button {
+                isCreatingFolder = true
+            } label: {
+                Label("New Folder...", systemImage: "folder.badge.plus")
+            }
+        }
+        Button {
+            store.toggleFavorite(item)
+        } label: {
+            Label(item.isFavorite ? "Unfavorite" : "Favorite", systemImage: item.isFavorite ? "star.slash" : "star")
+        }
+        Button {
+            store.openGraphTab(focusNodeID: KnowledgeNodeID.doc(item.id))
+            selectedSpace = .graph
+        } label: {
+            Label("Show in Graph", systemImage: "point.3.connected.trianglepath.dotted")
+        }
+        Divider()
+        Button(role: .destructive) {
+            store.delete(item)
+        } label: {
+            Label("Delete", systemImage: "trash")
+        }
     }
 
     private func libraryDocCard(_ item: DocItem) -> some View {

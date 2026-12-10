@@ -72,6 +72,9 @@ struct QuickSearchSheet: View {
             ("act-updates", "Check for Updates...", "Check GitHub Releases for a newer AegisDocs version", "arrow.triangle.2.circlepath", "v\(store.updater.currentVersion)", {
                 Task { await store.updater.checkForUpdates(silent: false) }
             }),
+            ("act-demo", "Load Demo Workspace (Mock Docs)", "Seed interlinked .md notes, snippets, articles, Blueprint & Canvas", "sparkles.rectangle.stack", "Demo", {
+                store.loadDemoWorkspace()
+            }),
             ("act-export-vault", "Export Obsidian / Git .md Vault", "Save all notes as .md files with YAML frontmatter", "folder.badge.gearshape", "Export", {
                 store.exportVaultToMarkdownFolder()
             })

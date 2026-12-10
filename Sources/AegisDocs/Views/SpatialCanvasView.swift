@@ -12,6 +12,9 @@ struct SpatialCanvasView: View {
     @State private var isShowingDocPicker: Bool = false
     @State private var docPickerQuery: String = ""
     @State private var editingCardID: UUID?
+    @State private var isCreatingCanvas: Bool = false
+    @State private var isRenamingCanvas: Bool = false
+    @State private var canvasNameInput: String = ""
 
     private var isDark: Bool { colorScheme == .dark }
     private var bgColor: Color {
@@ -26,9 +29,9 @@ struct SpatialCanvasView: View {
 
         VStack(spacing: 0) {
             AegisPageHeader(
-                title: "Architecture Canvas",
+                title: board.title,
                 subtitle: board.cards.isEmpty
-                    ? "Visual 2D space to arrange cards, docs, and system flows"
+                    ? "\(store.canvasBoards.count) canvas board(s) • Add cards or drop docs to map flows"
                     : "\(board.cards.count) cards • \(board.connections.count) connections"
             ) {
                 if let fromID = connectingFromCardID,
@@ -39,6 +42,57 @@ struct SpatialCanvasView: View {
                     Button("Cancel") { connectingFromCardID = nil }
                         .buttonStyle(AegisSecondaryButtonStyle())
                 }
+
+                // Multi-Canvas Switcher Menu
+                Menu {
+                    ForEach(store.canvasBoards) { b in
+                        Button {
+                            store.activeCanvasID = b.id
+                            selectedCardID = nil
+                            connectingFromCardID = nil
+                            editingCardID = nil
+                        } label: {
+                            Label(
+                                b.id == board.id ? "\(b.title) ✓" : b.title,
+                                systemImage: "rectangle.3.group"
+                            )
+                        }
+                    }
+                    Divider()
+                    Button {
+                        canvasNameInput = ""
+                        isCreatingCanvas = true
+                    } label: {
+                        Label("New Canvas Board...", systemImage: "plus.rectangle.on.rectangle")
+                    }
+                    Button {
+                        canvasNameInput = board.title
+                        isRenamingCanvas = true
+                    } label: {
+                        Label("Rename Current Canvas...", systemImage: "pencil")
+                    }
+                    if store.canvasBoards.count > 1 {
+                        Divider()
+                        Button(role: .destructive) {
+                            store.deleteActiveCanvas()
+                        } label: {
+                            Label("Delete Current Canvas", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.stack")
+                        Text("Boards (\(store.canvasBoards.count))")
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: AegisDS.buttonHeight)
+                    .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
 
                 Button {
                     isShowingDocPicker.toggle()
@@ -64,7 +118,21 @@ struct SpatialCanvasView: View {
                         Image(systemName: "trash")
                     }
                     .buttonStyle(AegisIconButtonStyle(isDestructive: true))
-                    .help("Clear Canvas")
+                    .help("Clear Current Canvas")
+                }
+            }
+            .alert("New Canvas Board", isPresented: $isCreatingCanvas) {
+                TextField("Canvas name (e.g., Payment Flow, Mobile Architecture)", text: $canvasNameInput)
+                Button("Cancel", role: .cancel) {}
+                Button("Create") {
+                    store.createCanvasBoard(title: canvasNameInput)
+                }
+            }
+            .alert("Rename Canvas", isPresented: $isRenamingCanvas) {
+                TextField("Canvas name", text: $canvasNameInput)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    store.renameActiveCanvas(to: canvasNameInput)
                 }
             }
 

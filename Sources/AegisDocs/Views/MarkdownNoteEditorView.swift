@@ -117,34 +117,75 @@ struct MarkdownNoteEditorView: View {
 
             Divider().frame(height: 18)
 
-            // Quick Markdown formatting helpers (Notion/Obsidian style)
+            // Quick Markdown formatting helpers — 100% unified AegisDS button styles
             HStack(spacing: 6) {
-                formatButton("H1", help: "Heading 1") { appendSnippet("\n# ") }
-                formatButton("H2", help: "Heading 2") { appendSnippet("\n## ") }
-                formatButton("B", help: "Bold") { appendSnippet("**bold**") }
-                formatButton("` `", help: "Code Block") { appendSnippet("\n```swift\n\n```\n") }
-                formatButton("☑", help: "Checklist") { appendSnippet("\n- [ ] ") }
+                Button { appendSnippet("\n# ") } label: {
+                    Text("H1").font(.system(size: 12, weight: .bold))
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .help("Heading 1")
+
+                Button { appendSnippet("\n## ") } label: {
+                    Text("H2").font(.system(size: 12, weight: .bold))
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .help("Heading 2")
+
+                Button { appendSnippet("**bold**") } label: {
+                    Image(systemName: "bold")
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .help("Bold")
+
+                Button { appendSnippet("\n```swift\n\n```\n") } label: {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .help("Code Block")
+
+                Button { appendSnippet("\n- [ ] ") } label: {
+                    Image(systemName: "checklist")
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .help("Checklist")
 
                 Button {
                     isShowingWikiPicker.toggle()
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "link")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("[[Link]]")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: AegisDS.buttonHeight)
-                    .background(AegisDS.accent.opacity(0.15))
-                    .foregroundStyle(AegisDS.accent)
-                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+                    Label("Link", systemImage: "link")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .help("Insert [[WikiLink]] to connect another doc or course")
                 .popover(isPresented: $isShowingWikiPicker, arrowEdge: .bottom) {
                     wikiLinkPickerPopover
                 }
+
+                Menu {
+                    Button {
+                        if let md = store.importImageAttachmentViaPanel() {
+                            appendSnippet("\n\(md)\n")
+                            if mode == .edit { mode = .split }
+                        }
+                    } label: {
+                        Label("Choose Image File...", systemImage: "photo.on.rectangle")
+                    }
+                    Button {
+                        if let md = store.pasteImageAttachmentFromClipboard() {
+                            appendSnippet("\n\(md)\n")
+                            if mode == .edit { mode = .split }
+                        }
+                    } label: {
+                        Label("Paste Image from Clipboard", systemImage: "doc.on.clipboard")
+                    }
+                } label: {
+                    Image(systemName: "photo")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: AegisDS.buttonHeight, height: AegisDS.buttonHeight)
+                .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
+                .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+                .help("Insert or Paste Image (auto-synced with iCloud)")
             }
 
             Spacer()
@@ -199,20 +240,6 @@ struct MarkdownNoteEditorView: View {
         } message: {
             Text("This note will be permanently removed from your library.")
         }
-    }
-
-    private func formatButton(_ label: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .frame(minWidth: AegisDS.buttonHeight)
-                .frame(height: AegisDS.buttonHeight)
-                .padding(.horizontal, 6)
-                .background(AegisDS.subtleFill)
-                .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 
     // MARK: - Notion / Obsidian Page Header (Inline Title + Properties/Tags)
@@ -710,6 +737,7 @@ struct MarkdownNoteEditorView: View {
 // MARK: - Reusable Obsidian Markdown Renderer with Clickable [[WikiLinks]]
 
 struct ObsidianMarkdownRenderer: View {
+    @Environment(DocStore.self) private var store
     let markdown: String
     let onTapWikiLink: (String) -> Void
     var onToggleChecklistLine: ((Int) -> Void)? = nil
@@ -742,6 +770,7 @@ struct ObsidianMarkdownRenderer: View {
     private enum Block: Identifiable {
         case heading(id: Int, level: Int, text: String)
         case codeBlock(id: Int, language: String, code: String)
+        case image(id: Int, alt: String, source: String)
         case callout(id: Int, kind: CalloutKind, text: String)
         case table(id: Int, headers: [String], rows: [[String]])
         case quote(id: Int, text: String)
@@ -754,6 +783,7 @@ struct ObsidianMarkdownRenderer: View {
             switch self {
             case .heading(let id, _, _),
                  .codeBlock(let id, _, _),
+                 .image(let id, _, _),
                  .callout(let id, _, _),
                  .table(let id, _, _),
                  .quote(let id, _),
@@ -808,6 +838,9 @@ struct ObsidianMarkdownRenderer: View {
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.18), lineWidth: 1))
+
+        case .image(_, let alt, let source):
+            markdownImageView(alt: alt, source: source)
 
         case .callout(_, let kind, let text):
             HStack(alignment: .top, spacing: 10) {
@@ -972,6 +1005,8 @@ struct ObsidianMarkdownRenderer: View {
 
             if trimmed == "---" || trimmed == "***" {
                 blocks.append(.divider(id: blockID))
+            } else if let img = parseImageLine(trimmed) {
+                blocks.append(.image(id: blockID, alt: img.alt, source: img.source))
             } else if trimmed.hasPrefix("|"), idx + 1 < lines.count,
                       lines[idx + 1].trimmingCharacters(in: .whitespaces).hasPrefix("|"),
                       lines[idx + 1].contains("---") {
@@ -1028,5 +1063,68 @@ struct ObsidianMarkdownRenderer: View {
         if s.hasPrefix("|") { s.removeFirst() }
         if s.hasSuffix("|") { s.removeLast() }
         return s.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private func parseImageLine(_ line: String) -> (alt: String, source: String)? {
+        guard line.hasPrefix("!["), let mid = line.range(of: "]("), line.hasSuffix(")") else { return nil }
+        let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<mid.lowerBound])
+        let src = String(line[mid.upperBound..<line.index(before: line.endIndex)]).trimmingCharacters(in: .whitespaces)
+        return src.isEmpty ? nil : (alt, src)
+    }
+
+    @ViewBuilder
+    private func markdownImageView(alt: String, source: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if source.hasPrefix("attachment://") {
+                let filename = String(source.dropFirst("attachment://".count))
+                let url = store.attachmentFileURL(for: filename)
+                if let nsImg = NSImage(contentsOf: url) {
+                    Image(nsImage: nsImg)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 680, maxHeight: 420, alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                        .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+                } else {
+                    Label("Missing image: \(filename)", systemImage: "photo.badge.exclamationmark")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(10)
+                        .background(AegisDS.cardFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            } else if source.hasPrefix("file://"), let url = URL(string: source), let nsImg = NSImage(contentsOf: url) {
+                Image(nsImage: nsImg)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: 680, maxHeight: 420, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+            } else if let remoteURL = URL(string: source), source.hasPrefix("http") {
+                AsyncImage(url: remoteURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 680, maxHeight: 420, alignment: .leading)
+                            .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                    case .failure:
+                        Label("Failed to load image: \(source)", systemImage: "photo.badge.exclamationmark")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    default:
+                        ProgressView().padding(16)
+                    }
+                }
+            }
+
+            if !alt.isEmpty {
+                Text(alt)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

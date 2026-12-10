@@ -14,7 +14,8 @@ final class DocStore {
     var knowledgeLinks: [KnowledgeLink] = []
     var mcpFindings: [MCPFindingRecord] = []
     var blueprints: [ProjectBlueprint] = []
-    var canvasBoard: SpatialCanvasBoard = SpatialCanvasBoard()
+    var canvasBoards: [SpatialCanvasBoard] = [SpatialCanvasBoard()]
+    var activeCanvasID: UUID?
     var customFolders: [String] = []
     var versionHistory: [UUID: [DocVersionSnapshot]] = [:]
     var graphClusteringMode: GraphClusteringMode = .autoCluster
@@ -121,6 +122,10 @@ final class DocStore {
         appSupportDir.appendingPathComponent("canvas_board.json")
     }
 
+    var canvasBoardsFileURL: URL {
+        appSupportDir.appendingPathComponent("canvas_boards.json")
+    }
+
     var customFoldersFileURL: URL {
         appSupportDir.appendingPathComponent("custom_folders.json")
     }
@@ -131,6 +136,14 @@ final class DocStore {
 
     var offlineArchivesDir: URL {
         let dir = appSupportDir.appendingPathComponent("offline_archives", isDirectory: true)
+        if !fileManager.fileExists(atPath: dir.path) {
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    var attachmentsDir: URL {
+        let dir = appSupportDir.appendingPathComponent("attachments", isDirectory: true)
         if !fileManager.fileExists(atPath: dir.path) {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -157,6 +170,9 @@ final class DocStore {
         loadCanvasBoard()
         loadCustomFolders()
         loadVersionHistory()
+        if CommandLine.arguments.contains("--seed-demo") {
+            loadDemoWorkspace()
+        }
         mcpManager.refreshStatuses()
         startLiveFileWatcher()
         Task { @MainActor [weak self] in
@@ -305,15 +321,17 @@ final class DocStore {
                 }
             }
 
-            // Copy local offline archives to iCloud if not already present
-            let localOffline = localAppSupportDir.appendingPathComponent("offline_archives", isDirectory: true)
-            let cloudOffline = targetDir.appendingPathComponent("offline_archives", isDirectory: true)
-            try? fileManager.createDirectory(at: cloudOffline, withIntermediateDirectories: true)
-            if let files = try? fileManager.contentsOfDirectory(at: localOffline, includingPropertiesForKeys: nil) {
-                for f in files {
-                    let dest = cloudOffline.appendingPathComponent(f.lastPathComponent)
-                    if !fileManager.fileExists(atPath: dest.path) {
-                        try? fileManager.copyItem(at: f, to: dest)
+            // Copy local offline archives & image attachments to iCloud if not already present
+            for subdir in ["offline_archives", "attachments"] {
+                let localSub = localAppSupportDir.appendingPathComponent(subdir, isDirectory: true)
+                let cloudSub = targetDir.appendingPathComponent(subdir, isDirectory: true)
+                try? fileManager.createDirectory(at: cloudSub, withIntermediateDirectories: true)
+                if let files = try? fileManager.contentsOfDirectory(at: localSub, includingPropertiesForKeys: nil) {
+                    for f in files {
+                        let dest = cloudSub.appendingPathComponent(f.lastPathComponent)
+                        if !fileManager.fileExists(atPath: dest.path) {
+                            try? fileManager.copyItem(at: f, to: dest)
+                        }
                     }
                 }
             }
@@ -324,7 +342,11 @@ final class DocStore {
             saveLearningPaths()
             saveLocalFolders()
             saveKnowledgeGraph()
-            showToast("iCloud Drive Sync enabled! Syncing via iCloud Drive/AegisDocs")
+            saveBlueprints()
+            saveCanvasBoard()
+            saveCustomFolders()
+            saveVersionHistory()
+            showToast("iCloud Drive Sync enabled! All notes, graph, blueprints & images synced.")
         } else {
             isICloudSyncEnabled = false
             saveStorageConfig()
@@ -332,6 +354,10 @@ final class DocStore {
             saveLearningPaths()
             saveLocalFolders()
             saveKnowledgeGraph()
+            saveBlueprints()
+            saveCanvasBoard()
+            saveCustomFolders()
+            saveVersionHistory()
             showToast("iCloud Drive Sync disabled (using local storage)")
         }
     }
@@ -1126,55 +1152,127 @@ final class DocStore {
         return out
     }
 
-    // MARK: - Spatial Canvas Persistence & Operations
+    // MARK: - Spatial Canvas Persistence & Operations (Multiple Canvases!)
+
+    var canvasBoard: SpatialCanvasBoard {
+        get {
+            if let id = activeCanvasID, let found = canvasBoards.first(where: { $0.id == id }) {
+                return found
+            }
+            return canvasBoards.first ?? SpatialCanvasBoard()
+        }
+        set {
+            if let idx = canvasBoards.firstIndex(where: { $0.id == newValue.id }) {
+                canvasBoards[idx] = newValue
+            } else if !canvasBoards.isEmpty {
+                canvasBoards[0] = newValue
+            } else {
+                canvasBoards = [newValue]
+            }
+            activeCanvasID = newValue.id
+        }
+    }
 
     func loadCanvasBoard() {
-        if fileManager.fileExists(atPath: canvasBoardFileURL.path),
-           let data = try? Data(contentsOf: canvasBoardFileURL),
-           let decoded = try? decoder.decode(SpatialCanvasBoard.self, from: data) {
-            canvasBoard = decoded
+        if fileManager.fileExists(atPath: canvasBoardsFileURL.path),
+           let data = try? Data(contentsOf: canvasBoardsFileURL),
+           let decoded = try? decoder.decode([SpatialCanvasBoard].self, from: data),
+           !decoded.isEmpty {
+            canvasBoards = decoded
+            activeCanvasID = decoded.first?.id
+        } else if fileManager.fileExists(atPath: canvasBoardFileURL.path),
+                  let data = try? Data(contentsOf: canvasBoardFileURL),
+                  let legacy = try? decoder.decode(SpatialCanvasBoard.self, from: data) {
+            canvasBoards = [legacy]
+            activeCanvasID = legacy.id
+            saveCanvasBoard()
         } else {
-            canvasBoard = SpatialCanvasBoard()
+            let initial = SpatialCanvasBoard(title: "Architecture Canvas")
+            canvasBoards = [initial]
+            activeCanvasID = initial.id
         }
     }
 
     func saveCanvasBoard() {
-        canvasBoard.updatedAt = Date()
-        if let data = try? encoder.encode(canvasBoard) {
-            try? data.write(to: canvasBoardFileURL, options: .atomic)
+        if let id = activeCanvasID, let idx = canvasBoards.firstIndex(where: { $0.id == id }) {
+            canvasBoards[idx].updatedAt = Date()
+        }
+        if let data = try? encoder.encode(canvasBoards) {
+            try? data.write(to: canvasBoardsFileURL, options: .atomic)
         }
     }
 
+    func createCanvasBoard(title: String? = nil) {
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalTitle = (name?.isEmpty == false) ? name! : "Canvas \(canvasBoards.count + 1)"
+        let board = SpatialCanvasBoard(title: finalTitle)
+        canvasBoards.append(board)
+        activeCanvasID = board.id
+        saveCanvasBoard()
+        showToast("Created \"\(finalTitle)\"")
+    }
+
+    func renameActiveCanvas(to newTitle: String) {
+        let clean = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty,
+              let id = activeCanvasID,
+              let idx = canvasBoards.firstIndex(where: { $0.id == id }) else { return }
+        canvasBoards[idx].title = clean
+        saveCanvasBoard()
+        showToast("Renamed canvas to \"\(clean)\"")
+    }
+
+    func deleteActiveCanvas() {
+        guard canvasBoards.count > 1, let id = activeCanvasID else {
+            clearCanvasBoard()
+            return
+        }
+        canvasBoards.removeAll { $0.id == id }
+        activeCanvasID = canvasBoards.first?.id
+        saveCanvasBoard()
+        showToast("Deleted canvas")
+    }
+
     func addCanvasCard(_ card: CanvasCard) {
-        canvasBoard.cards.append(card)
+        var b = canvasBoard
+        b.cards.append(card)
+        canvasBoard = b
         saveCanvasBoard()
     }
 
     func updateCanvasCard(_ card: CanvasCard, persist: Bool = true) {
-        guard let idx = canvasBoard.cards.firstIndex(where: { $0.id == card.id }) else { return }
-        canvasBoard.cards[idx] = card
+        var b = canvasBoard
+        guard let idx = b.cards.firstIndex(where: { $0.id == card.id }) else { return }
+        b.cards[idx] = card
+        canvasBoard = b
         if persist { saveCanvasBoard() }
     }
 
     func deleteCanvasCard(_ id: UUID) {
-        canvasBoard.cards.removeAll { $0.id == id }
-        canvasBoard.connections.removeAll { $0.fromCardID == id || $0.toCardID == id }
+        var b = canvasBoard
+        b.cards.removeAll { $0.id == id }
+        b.connections.removeAll { $0.fromCardID == id || $0.toCardID == id }
+        canvasBoard = b
         saveCanvasBoard()
     }
 
     func addCanvasConnection(from: UUID, to: UUID) {
         guard from != to else { return }
-        if !canvasBoard.connections.contains(where: { $0.fromCardID == from && $0.toCardID == to }) {
-            canvasBoard.connections.append(CanvasConnection(fromCardID: from, toCardID: to))
+        var b = canvasBoard
+        if !b.connections.contains(where: { $0.fromCardID == from && $0.toCardID == to }) {
+            b.connections.append(CanvasConnection(fromCardID: from, toCardID: to))
+            canvasBoard = b
             saveCanvasBoard()
         }
     }
 
     func clearCanvasBoard() {
-        canvasBoard.cards.removeAll()
-        canvasBoard.connections.removeAll()
+        var b = canvasBoard
+        b.cards.removeAll()
+        b.connections.removeAll()
+        canvasBoard = b
         saveCanvasBoard()
-        showToast("Cleared Architecture Canvas")
+        showToast("Cleared \"\(b.title)\"")
     }
 
     // MARK: - Git / Obsidian-Compatible Vault Export (.md Folder with YAML Frontmatter)
@@ -1818,6 +1916,56 @@ final class DocStore {
             showToast("Imported \(addedDocs) docs & \(addedPaths) courses")
         } catch {
             showToast("Import failed: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Markdown Image Attachments (Synced via iCloud / Local)
+
+    func attachmentFileURL(for filename: String) -> URL {
+        attachmentsDir.appendingPathComponent(filename)
+    }
+
+    func importImageAttachmentViaPanel() -> String? {
+        let panel = NSOpenPanel()
+        panel.title = "Insert Image into Markdown Note"
+        panel.allowedContentTypes = [.png, .jpeg, .gif, .webP, .heic, .tiff]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let srcURL = panel.url else { return nil }
+
+        let ext = srcURL.pathExtension.isEmpty ? "png" : srcURL.pathExtension.lowercased()
+        let baseName = srcURL.deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of: " ", with: "-")
+        let uniqueName = "\(baseName)-\(UUID().uuidString.prefix(6)).\(ext)"
+        let destURL = attachmentsDir.appendingPathComponent(uniqueName)
+        do {
+            try fileManager.copyItem(at: srcURL, to: destURL)
+            showToast("Inserted image \(srcURL.lastPathComponent)")
+            return "![\(baseName)](attachment://\(uniqueName))"
+        } catch {
+            showToast("Failed to attach image: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    func pasteImageAttachmentFromClipboard() -> String? {
+        let pb = NSPasteboard.general
+        guard let image = NSImage(pasteboard: pb),
+              let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            showToast("No image found in clipboard")
+            return nil
+        }
+        let uniqueName = "pasted-\(UUID().uuidString.prefix(8)).png"
+        let destURL = attachmentsDir.appendingPathComponent(uniqueName)
+        do {
+            try pngData.write(to: destURL, options: .atomic)
+            showToast("Pasted image into note")
+            return "![Pasted Image](attachment://\(uniqueName))"
+        } catch {
+            showToast("Failed to save clipboard image: \(error.localizedDescription)")
+            return nil
         }
     }
 
