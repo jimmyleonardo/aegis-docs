@@ -1,0 +1,1075 @@
+import SwiftUI
+
+@Observable
+@MainActor
+final class ForceGraphSimulation {
+    struct BodyState {
+        var position: CGPoint
+        var velocity: CGPoint = .zero
+        var isPinned: Bool = false
+    }
+
+    var bodies: [String: BodyState] = [:]
+    var clusterCenters: [String: CGPoint] = [:]
+    var alpha: CGFloat = 1.0
+
+    // Physics parameters (Obsidian-style tunable forces)
+    var repelForce: CGFloat = 2400
+    var linkDistance: CGFloat = 95
+    var clusterGravity: CGFloat = 0.055
+    var centerGravity: CGFloat = 0.012
+
+    func sync(with snapshot: GraphSnapshot) {
+        let clusterCount = max(1, snapshot.clusters.count)
+        let ringRadius: CGFloat = clusterCount <= 1 ? 0 : min(260, CGFloat(clusterCount) * 44)
+
+        var newClusterCenters: [String: CGPoint] = [:]
+        for (idx, cluster) in snapshot.clusters.enumerated() {
+            let angle = (CGFloat(idx) / CGFloat(clusterCount)) * .pi * 2 - .pi / 2
+            newClusterCenters[cluster.id] = CGPoint(
+                x: cos(angle) * ringRadius,
+                y: sin(angle) * ringRadius
+            )
+        }
+        clusterCenters = newClusterCenters
+
+        let validIDs = Set(snapshot.nodes.map(\.id))
+        bodies = bodies.filter { validIDs.contains($0.key) }
+
+        for (idx, node) in snapshot.nodes.enumerated() {
+            if bodies[node.id] == nil {
+                let cCenter = newClusterCenters[node.clusterID] ?? .zero
+                let angle = CGFloat(idx) * 2.39996 // golden angle spiral
+                let radius = 26 + CGFloat(idx % 9) * 14
+                bodies[node.id] = BodyState(
+                    position: CGPoint(
+                        x: cCenter.x + cos(angle) * radius,
+                        y: cCenter.y + sin(angle) * radius
+                    )
+                )
+            }
+        }
+        alpha = max(alpha, 0.85)
+    }
+
+    func reheat(to value: CGFloat = 1.0) {
+        alpha = max(alpha, value)
+    }
+
+    func resetLayout(snapshot: GraphSnapshot) {
+        bodies.removeAll()
+        sync(with: snapshot)
+        alpha = 1.0
+    }
+
+    func step(snapshot: GraphSnapshot, visibleIDs: Set<String>) {
+        guard alpha > 0.008 else { return }
+        let activeNodes = snapshot.nodes.filter { visibleIDs.contains($0.id) }
+        guard activeNodes.count > 1 else {
+            alpha = 0
+            return
+        }
+
+        var forces: [String: CGPoint] = Dictionary(uniqueKeysWithValues: activeNodes.map { ($0.id, .zero) })
+
+        // 1. Pairwise Repulsion
+        for i in 0..<activeNodes.count {
+            let idA = activeNodes[i].id
+            guard let posA = bodies[idA]?.position else { continue }
+            for j in (i + 1)..<activeNodes.count {
+                let idB = activeNodes[j].id
+                guard let posB = bodies[idB]?.position else { continue }
+                let dx = posA.x - posB.x
+                let dy = posA.y - posB.y
+                let distSq = max(140, dx * dx + dy * dy)
+                let dist = sqrt(distSq)
+                let f = repelForce / distSq
+                let fx = (dx / dist) * f
+                let fy = (dy / dist) * f
+                forces[idA]!.x += fx
+                forces[idA]!.y += fy
+                forces[idB]!.x -= fx
+                forces[idB]!.y -= fy
+            }
+        }
+
+        // 2. Spring Attraction along Edges
+        for edge in snapshot.edges {
+            guard visibleIDs.contains(edge.sourceID),
+                  visibleIDs.contains(edge.targetID),
+                  let posA = bodies[edge.sourceID]?.position,
+                  let posB = bodies[edge.targetID]?.position else { continue }
+            let dx = posB.x - posA.x
+            let dy = posB.y - posA.y
+            let dist = max(1, sqrt(dx * dx + dy * dy))
+            let targetDist = edge.isImplicit ? linkDistance * 1.25 : linkDistance
+            let strength: CGFloat = edge.isImplicit ? 0.022 : 0.055
+            let delta = (dist - targetDist) * strength
+            let fx = (dx / dist) * delta
+            let fy = (dy / dist) * delta
+            forces[edge.sourceID]!.x += fx
+            forces[edge.sourceID]!.y += fy
+            forces[edge.targetID]!.x -= fx
+            forces[edge.targetID]!.y -= fy
+        }
+
+        // 3. Cluster Gravity & Center Gravity
+        for node in activeNodes {
+            guard let pos = bodies[node.id]?.position else { continue }
+            if let cCenter = clusterCenters[node.clusterID] {
+                forces[node.id]!.x += (cCenter.x - pos.x) * clusterGravity
+                forces[node.id]!.y += (cCenter.y - pos.y) * clusterGravity
+            }
+            forces[node.id]!.x -= pos.x * centerGravity
+            forces[node.id]!.y -= pos.y * centerGravity
+        }
+
+        // 4. Integrate Velocity & Position
+        let damping: CGFloat = 0.78
+        let maxSpeed: CGFloat = 18
+        for node in activeNodes {
+            guard var state = bodies[node.id], !state.isPinned else { continue }
+            let f = forces[node.id] ?? .zero
+            state.velocity.x = (state.velocity.x + f.x * alpha) * damping
+            state.velocity.y = (state.velocity.y + f.y * alpha) * damping
+            let speed = hypot(state.velocity.x, state.velocity.y)
+            if speed > maxSpeed {
+                state.velocity.x = (state.velocity.x / speed) * maxSpeed
+                state.velocity.y = (state.velocity.y / speed) * maxSpeed
+            }
+            state.position.x += state.velocity.x
+            state.position.y += state.velocity.y
+            bodies[node.id] = state
+        }
+
+        alpha *= 0.985
+    }
+}
+
+struct KnowledgeGraphView: View {
+    @Environment(DocStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var simulation = ForceGraphSimulation()
+    @State private var snapshot: GraphSnapshot = .empty
+
+    // Viewport camera
+    @State private var panOffset: CGSize = .zero
+    @State private var dragStartPan: CGSize = .zero
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var canvasSize: CGSize = CGSize(width: 900, height: 650)
+
+    // Interaction state
+    @State private var hoveredNodeID: String?
+    @State private var selectedNodeID: String?
+    @State private var draggingNodeID: String?
+    @State private var activeClusterFilterID: String?
+    @State private var localDepthMode: Int = 0 // 0 = Global, 1 = 1-Hop, 2 = 2-Hop
+
+    // Obsidian-style settings panel
+    @State private var isSettingsOpen: Bool = true
+    @State private var filterText: String = ""
+    @State private var showClusterHulls: Bool = true
+    @State private var showEdgeLabels: Bool = false
+    @State private var showOrphans: Bool = true
+    @State private var isShowingLinkSheet: Bool = false
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var graphBg: Color {
+        isDark ? Color(red: 0.082, green: 0.086, blue: 0.112) : Color(red: 0.965, green: 0.968, blue: 0.982)
+    }
+    private var panelBg: Color {
+        isDark ? Color(red: 0.125, green: 0.130, blue: 0.165) : Color.white
+    }
+    private var fgPrimary: Color {
+        isDark ? .white : Color(red: 0.12, green: 0.13, blue: 0.18)
+    }
+    private var fgSecondary: Color {
+        isDark ? Color.white.opacity(0.65) : Color(red: 0.12, green: 0.13, blue: 0.18).opacity(0.62)
+    }
+    private var panelBorder: Color {
+        isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.1)
+    }
+
+    private var visibleNodeIDs: Set<String> {
+        var ids = Set(snapshot.nodes.map(\.id))
+
+        if !showOrphans {
+            let orphans = Set(snapshot.orphanNodes(includeImplicit: store.graphIncludeSharedTags).map(\.id))
+            ids.subtract(orphans)
+        }
+
+        if let clusterFilter = activeClusterFilterID {
+            ids = ids.filter { snapshot.nodesByID[$0]?.clusterID == clusterFilter }
+        }
+
+        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !q.isEmpty {
+            ids = ids.filter { id in
+                guard let node = snapshot.nodesByID[id] else { return false }
+                return node.title.lowercased().contains(q)
+                    || node.category.lowercased().contains(q)
+                    || node.tags.contains(where: { $0.lowercased().contains(q) })
+            }
+        }
+
+        if localDepthMode > 0, let centerID = selectedNodeID, snapshot.nodesByID[centerID] != nil {
+            let localSet = snapshot.connectedNodeIDs(
+                around: centerID,
+                depth: localDepthMode,
+                includeImplicit: store.graphIncludeSharedTags
+            )
+            ids = ids.intersection(localSet)
+        }
+
+        return ids
+    }
+
+    private var highlightedNodeIDs: Set<String>? {
+        guard let focus = hoveredNodeID ?? selectedNodeID else { return nil }
+        return snapshot.connectedNodeIDs(around: focus, depth: 1, includeImplicit: store.graphIncludeSharedTags)
+    }
+
+    var body: some View {
+        ZStack {
+            graphBg.ignoresSafeArea()
+
+            if snapshot.nodes.isEmpty {
+                emptyGraphState
+            } else {
+                graphCanvasLayer
+            }
+
+            // Top-Left: Cluster Pills & Stats Header
+            VStack {
+                HStack(alignment: .top, spacing: 12) {
+                    clusterBarOverlay
+                    Spacer()
+                    if isSettingsOpen {
+                        settingsPanelOverlay
+                    } else {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                isSettingsOpen = true
+                            }
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(fgPrimary)
+                                .frame(width: 36, height: 36)
+                                .background(panelBg.opacity(0.95))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(panelBorder, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Graph Display & Forces")
+                    }
+                }
+                .padding(14)
+
+                Spacer()
+
+                // Bottom row: Selected Node HUD (left) + Zoom Controls (right)
+                HStack(alignment: .bottom) {
+                    if let selID = selectedNodeID, let node = snapshot.nodesByID[selID] {
+                        selectedNodeHUD(node)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    Spacer()
+                    zoomControlsOverlay
+                }
+                .padding(14)
+            }
+        }
+        .onAppear {
+            rebuildGraph(resetPositions: true)
+            if let focus = store.focusedGraphNodeID, snapshot.nodesByID[focus] != nil {
+                selectedNodeID = focus
+                store.focusedGraphNodeID = nil
+            }
+        }
+        .onChange(of: store.graphRevision) { _, _ in rebuildGraph(resetPositions: false) }
+        .onChange(of: store.items.count) { _, _ in rebuildGraph(resetPositions: false) }
+        .onChange(of: store.learningPaths.count) { _, _ in rebuildGraph(resetPositions: false) }
+        .onChange(of: store.localFiles.count) { _, _ in rebuildGraph(resetPositions: false) }
+        .onChange(of: store.graphClusteringMode) { _, _ in rebuildGraph(resetPositions: false) }
+        .onChange(of: store.graphIncludeSharedTags) { _, _ in rebuildGraph(resetPositions: false) }
+        .onChange(of: store.focusedGraphNodeID) { _, newFocus in
+            if let focus = newFocus, snapshot.nodesByID[focus] != nil {
+                selectedNodeID = focus
+                centerOnNode(focus)
+                store.focusedGraphNodeID = nil
+            }
+        }
+        .sheet(isPresented: $isShowingLinkSheet) {
+            LinkDocsSheet(
+                snapshot: snapshot,
+                initialSourceID: selectedNodeID ?? store.activeNodeID
+            )
+        }
+    }
+
+    // MARK: - Interactive Canvas + Physics Loop
+
+    private var graphCanvasLayer: some View {
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { _ in
+                let visible = visibleNodeIDs
+                let highlighted = highlightedNodeIDs
+
+                Canvas { context, size in
+                    drawSubtleGrid(context: &context, size: size)
+                    if showClusterHulls {
+                        drawClusterHulls(context: &context, size: size, visible: visible, highlighted: highlighted)
+                    }
+                    drawEdges(context: &context, size: size, visible: visible, highlighted: highlighted)
+                    drawNodes(context: &context, size: size, visible: visible, highlighted: highlighted)
+                }
+                .onChange(of: geo.size) { _, newSize in
+                    canvasSize = newSize
+                }
+                .onAppear {
+                    canvasSize = geo.size
+                }
+                .task {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(16))
+                        if simulation.alpha > 0.008 {
+                            simulation.step(snapshot: snapshot, visibleIDs: visibleNodeIDs)
+                        }
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    hoveredNodeID = hitTestNode(at: location, in: geo.size)
+                case .ended:
+                    hoveredNodeID = nil
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if draggingNodeID == nil && value.translation == .zero {
+                            if let hit = hitTestNode(at: value.startLocation, in: geo.size) {
+                                draggingNodeID = hit
+                                selectedNodeID = hit
+                                simulation.bodies[hit]?.isPinned = true
+                            } else {
+                                dragStartPan = panOffset
+                            }
+                        }
+
+                        if let dragged = draggingNodeID {
+                            let worldPt = screenToWorld(value.location, in: geo.size)
+                            simulation.bodies[dragged]?.position = worldPt
+                            simulation.bodies[dragged]?.velocity = .zero
+                            simulation.reheat(to: 0.35)
+                        } else {
+                            panOffset = CGSize(
+                                width: dragStartPan.width + value.translation.width,
+                                height: dragStartPan.height + value.translation.height
+                            )
+                        }
+                    }
+                    .onEnded { value in
+                        if let dragged = draggingNodeID {
+                            simulation.bodies[dragged]?.isPinned = false
+                            draggingNodeID = nil
+                        } else if hypot(value.translation.width, value.translation.height) < 4 {
+                            if let hit = hitTestNode(at: value.location, in: geo.size) {
+                                selectedNodeID = hit
+                            } else {
+                                selectedNodeID = nil
+                                if localDepthMode > 0 { localDepthMode = 0 }
+                            }
+                        }
+                    }
+            )
+            .simultaneousGesture(
+                TapGesture(count: 2).onEnded {
+                    if let target = hoveredNodeID ?? selectedNodeID {
+                        store.openNode(id: target)
+                    }
+                }
+            )
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { val in
+                        zoomScale = max(0.35, min(2.8, val.magnification))
+                    }
+            )
+        }
+    }
+
+    // MARK: - Canvas Drawing Routines
+
+    private func worldToScreen(_ point: CGPoint, in size: CGSize) -> CGPoint {
+        CGPoint(
+            x: size.width / 2 + panOffset.width + point.x * zoomScale,
+            y: size.height / 2 + panOffset.height + point.y * zoomScale
+        )
+    }
+
+    private func screenToWorld(_ point: CGPoint, in size: CGSize) -> CGPoint {
+        CGPoint(
+            x: (point.x - size.width / 2 - panOffset.width) / zoomScale,
+            y: (point.y - size.height / 2 - panOffset.height) / zoomScale
+        )
+    }
+
+    private func hitTestNode(at screenPoint: CGPoint, in size: CGSize) -> String? {
+        let visible = visibleNodeIDs
+        for node in snapshot.nodes.reversed() where visible.contains(node.id) {
+            guard let worldPos = simulation.bodies[node.id]?.position else { continue }
+            let screenPos = worldToScreen(worldPos, in: size)
+            let radius = nodeRadius(for: node) * zoomScale + 6
+            if hypot(screenPoint.x - screenPos.x, screenPoint.y - screenPos.y) <= radius {
+                return node.id
+            }
+        }
+        return nil
+    }
+
+    private func nodeRadius(for node: KnowledgeNode) -> CGFloat {
+        let base: CGFloat = node.kind == .learningPath ? 10.5 : 7.5
+        return min(19, base + CGFloat(node.degree) * 1.15)
+    }
+
+    private func drawSubtleGrid(context: inout GraphicsContext, size: CGSize) {
+        let spacing: CGFloat = max(24, 40 * zoomScale)
+        let offsetX = (panOffset.width + size.width / 2).truncatingRemainder(dividingBy: spacing)
+        let offsetY = (panOffset.height + size.height / 2).truncatingRemainder(dividingBy: spacing)
+        let dotColor = isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.07)
+
+        var x = offsetX
+        while x < size.width {
+            var y = offsetY
+            while y < size.height {
+                context.fill(
+                    Path(ellipseIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)),
+                    with: .color(dotColor)
+                )
+                y += spacing
+            }
+            x += spacing
+        }
+    }
+
+    private func drawClusterHulls(
+        context: inout GraphicsContext,
+        size: CGSize,
+        visible: Set<String>,
+        highlighted: Set<String>?
+    ) {
+        for cluster in snapshot.clusters {
+            let memberPositions: [CGPoint] = cluster.nodeIDs.compactMap { id in
+                guard visible.contains(id), let pos = simulation.bodies[id]?.position else { return nil }
+                return worldToScreen(pos, in: size)
+            }
+            guard !memberPositions.isEmpty else { continue }
+
+            let avgX = memberPositions.map(\.x).reduce(0, +) / CGFloat(memberPositions.count)
+            let avgY = memberPositions.map(\.y).reduce(0, +) / CGFloat(memberPositions.count)
+            let center = CGPoint(x: avgX, y: avgY)
+            let maxDist = memberPositions.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 30
+            let hullRadius = max(54 * zoomScale, maxDist + 38 * zoomScale)
+
+            let isDimmed = highlighted != nil && cluster.nodeIDs.allSatisfy { !(highlighted?.contains($0) ?? false) }
+            let opacityScale: Double = isDimmed ? 0.25 : 1.0
+
+            let hullRect = CGRect(
+                x: center.x - hullRadius,
+                y: center.y - hullRadius,
+                width: hullRadius * 2,
+                height: hullRadius * 2
+            )
+            context.fill(
+                Path(ellipseIn: hullRect),
+                with: .color(cluster.color.opacity(0.065 * opacityScale))
+            )
+            context.stroke(
+                Path(ellipseIn: hullRect),
+                with: .color(cluster.color.opacity(0.22 * opacityScale)),
+                style: StrokeStyle(lineWidth: 1, dash: [5, 5])
+            )
+
+            // Cluster title label at top of hull
+            let labelText = Text(cluster.name.uppercased())
+                .font(.system(size: max(9, min(12, 10.5 * zoomScale)), weight: .bold, design: .rounded))
+                .foregroundStyle(cluster.color.opacity(0.82 * opacityScale))
+            context.draw(
+                labelText,
+                at: CGPoint(x: center.x, y: center.y - hullRadius + 14),
+                anchor: .center
+            )
+        }
+    }
+
+    private func drawEdges(
+        context: inout GraphicsContext,
+        size: CGSize,
+        visible: Set<String>,
+        highlighted: Set<String>?
+    ) {
+        let focusID = hoveredNodeID ?? selectedNodeID
+
+        for edge in snapshot.edges {
+            guard visible.contains(edge.sourceID),
+                  visible.contains(edge.targetID),
+                  let worldA = simulation.bodies[edge.sourceID]?.position,
+                  let worldB = simulation.bodies[edge.targetID]?.position else { continue }
+
+            let pA = worldToScreen(worldA, in: size)
+            let pB = worldToScreen(worldB, in: size)
+
+            let isDirectlyFocused = (focusID != nil) && (edge.sourceID == focusID || edge.targetID == focusID)
+            let isDimmed = (highlighted != nil) && !isDirectlyFocused
+
+            var path = Path()
+            path.move(to: pA)
+            path.addLine(to: pB)
+
+            let lineWidth: CGFloat = isDirectlyFocused ? 2.2 : (edge.isImplicit ? 0.9 : 1.5)
+            let edgeColor: Color
+            if isDirectlyFocused {
+                edgeColor = edge.relation.color.opacity(0.92)
+            } else if isDimmed {
+                edgeColor = isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.05)
+            } else {
+                edgeColor = edge.isImplicit
+                    ? (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.14))
+                    : edge.relation.color.opacity(isDark ? 0.55 : 0.72)
+            }
+
+            if edge.isImplicit {
+                context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: lineWidth, dash: [3, 4]))
+            } else {
+                context.stroke(path, with: .color(edgeColor), lineWidth: lineWidth)
+            }
+
+            // Direction arrowhead on explicit edges
+            if !edge.isImplicit && !isDimmed {
+                let angle = atan2(pB.y - pA.y, pB.x - pA.x)
+                let targetNode = snapshot.nodesByID[edge.targetID]
+                let offset = (targetNode.map { nodeRadius(for: $0) } ?? 8) * zoomScale + 4
+                let tip = CGPoint(x: pB.x - cos(angle) * offset, y: pB.y - sin(angle) * offset)
+                let arrowLen: CGFloat = 7
+                var arrow = Path()
+                arrow.move(to: tip)
+                arrow.addLine(to: CGPoint(x: tip.x - arrowLen * cos(angle - .pi / 6), y: tip.y - arrowLen * sin(angle - .pi / 6)))
+                arrow.addLine(to: CGPoint(x: tip.x - arrowLen * cos(angle + .pi / 6), y: tip.y - arrowLen * sin(angle + .pi / 6)))
+                arrow.closeSubpath()
+                context.fill(arrow, with: .color(edgeColor))
+            }
+
+            // Optional edge relation label
+            if (showEdgeLabels || isDirectlyFocused) && !edge.isImplicit && zoomScale > 0.65 {
+                let mid = CGPoint(x: (pA.x + pB.x) / 2, y: (pA.y + pB.y) / 2)
+                let label = Text(edge.relation.displayName)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(edgeColor)
+                context.draw(label, at: CGPoint(x: mid.x, y: mid.y - 6), anchor: .center)
+            }
+        }
+    }
+
+    private func drawNodes(
+        context: inout GraphicsContext,
+        size: CGSize,
+        visible: Set<String>,
+        highlighted: Set<String>?
+    ) {
+        for node in snapshot.nodes where visible.contains(node.id) {
+            guard let worldPos = simulation.bodies[node.id]?.position else { continue }
+            let pos = worldToScreen(worldPos, in: size)
+            let radius = nodeRadius(for: node) * zoomScale
+
+            let isSelected = (node.id == selectedNodeID)
+            let isHovered = (node.id == hoveredNodeID)
+            let isDimmed = (highlighted != nil) && !(highlighted?.contains(node.id) ?? false)
+
+            let clusterColor = snapshot.clustersByID[node.clusterID]?.color ?? node.kind.defaultColor
+            let opacity: Double = isDimmed ? 0.16 : 1.0
+
+            // Outer glow for selected / hovered / hub nodes
+            if isSelected || isHovered || (!isDimmed && node.degree >= 6) {
+                let glowR = radius + (isSelected || isHovered ? 7 : 4)
+                context.fill(
+                    Path(ellipseIn: CGRect(x: pos.x - glowR, y: pos.y - glowR, width: glowR * 2, height: glowR * 2)),
+                    with: .color(clusterColor.opacity(isSelected || isHovered ? 0.35 : 0.18))
+                )
+            }
+
+            let circleRect = CGRect(x: pos.x - radius, y: pos.y - radius, width: radius * 2, height: radius * 2)
+            context.fill(Path(ellipseIn: circleRect), with: .color(clusterColor.opacity(opacity)))
+
+            if isSelected || isHovered {
+                context.stroke(
+                    Path(ellipseIn: circleRect),
+                    with: .color(fgPrimary),
+                    lineWidth: 2
+                )
+            }
+
+            // Node title label (Obsidian shows labels cleanly based on zoom/focus)
+            let shouldShowLabel = isSelected || isHovered || (!isDimmed && (zoomScale >= 0.78 || node.degree >= 4))
+            if shouldShowLabel {
+                let shortTitle = node.title.count > 26 ? String(node.title.prefix(24)) + "…" : node.title
+                let label = Text(shortTitle)
+                    .font(.system(size: isSelected || isHovered ? 12 : 10.5, weight: isSelected || isHovered ? .semibold : .regular))
+                    .foregroundStyle(fgPrimary.opacity(isSelected || isHovered ? 0.98 : (isDimmed ? 0.15 : 0.8)))
+                context.draw(label, at: CGPoint(x: pos.x, y: pos.y + radius + 10), anchor: .center)
+            }
+        }
+    }
+
+    // MARK: - Overlays
+
+    private var clusterBarOverlay: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Label("Knowledge Graph", systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(fgPrimary)
+
+                Text("\(visibleNodeIDs.count) nodes • \(snapshot.edges.count) links • \(snapshot.clusters.count) clusters")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(fgSecondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(panelBg.opacity(0.95))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(panelBorder, lineWidth: 1))
+            .shadow(color: .black.opacity(isDark ? 0.25 : 0.06), radius: 6, y: 2)
+
+            // Clickable cluster pills
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    clusterChip(id: nil, name: "All Clusters", count: snapshot.nodes.count, color: Color(red: 0.62, green: 0.52, blue: 1.0))
+                    ForEach(snapshot.clusters) { cluster in
+                        clusterChip(id: cluster.id, name: cluster.name, count: cluster.nodeIDs.count, color: cluster.color)
+                    }
+                }
+            }
+            .frame(maxWidth: 620)
+        }
+    }
+
+    private func clusterChip(id: String?, name: String, count: Int, color: Color) -> some View {
+        let isSelected = activeClusterFilterID == id
+        return Button {
+            activeClusterFilterID = (activeClusterFilterID == id) ? nil : id
+            simulation.reheat(to: 0.45)
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 7, height: 7)
+                Text(name)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                Text("\(count)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(fgSecondary)
+            }
+            .foregroundStyle(fgPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(isSelected ? color.opacity(isDark ? 0.32 : 0.20) : panelBg.opacity(0.94))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(isSelected ? color : panelBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var settingsPanelOverlay: some View {
+        @Bindable var store = store
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Graph Controls", systemImage: "slider.horizontal.3")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(fgPrimary)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isSettingsOpen = false
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(fgSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Filter search
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(fgSecondary)
+                TextField("Filter nodes or #tag...", text: $filterText)
+                    .textFieldStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(fgPrimary)
+                if !filterText.isEmpty {
+                    Button { filterText = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(fgSecondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(isDark ? Color.black.opacity(0.32) : Color.black.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+
+            // Cluster Mode
+            VStack(alignment: .leading, spacing: 4) {
+                Text("CLUSTERING")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(fgSecondary)
+                Picker("Clustering", selection: $store.graphClusteringMode) {
+                    ForEach(GraphClusteringMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+            }
+
+            // Display Toggles
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Cluster Halos", isOn: $showClusterHulls)
+                Toggle("Shared-Tag Links", isOn: $store.graphIncludeSharedTags)
+                Toggle("Relation Labels", isOn: $showEdgeLabels)
+                Toggle("Show Orphans", isOn: $showOrphans)
+            }
+            .font(.caption)
+            .foregroundStyle(fgPrimary.opacity(0.9))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+
+            Divider().overlay(panelBorder)
+
+            // Forces (Obsidian-style)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("FORCES")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(fgSecondary)
+                forceSlider(title: "Repel", value: $simulation.repelForce, range: 800...5500)
+                forceSlider(title: "Link Dist", value: $simulation.linkDistance, range: 45...180)
+                forceSlider(title: "Cluster Pull", value: $simulation.clusterGravity, range: 0.01...0.14)
+            }
+
+            Divider().overlay(panelBorder)
+
+            // Actions
+            HStack(spacing: 6) {
+                Button {
+                    isShowingLinkSheet = true
+                } label: {
+                    Label("Link Docs", systemImage: "link.badge.plus")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 0.52, green: 0.38, blue: 0.96))
+                .controlSize(.regular)
+
+                Button {
+                    store.autoLinkHighConfidenceSuggestions()
+                } label: {
+                    Label("Auto-Link", systemImage: "sparkles")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+            }
+
+            Button {
+                simulation.resetLayout(snapshot: snapshot)
+                panOffset = .zero
+                zoomScale = 1.0
+            } label: {
+                Label("Reset Layout & Center", systemImage: "arrow.counterclockwise")
+                    .font(.caption)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+        }
+        .padding(12)
+        .frame(width: 248)
+        .background(panelBg.opacity(0.96))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(panelBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(isDark ? 0.35 : 0.10), radius: 12)
+    }
+
+    private func forceSlider(title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(fgSecondary)
+                .frame(width: 62, alignment: .leading)
+            Slider(value: value, in: range) { _ in
+                simulation.reheat(to: 0.6)
+            }
+            .controlSize(.mini)
+            .tint(Color(red: 0.56, green: 0.44, blue: 1.0))
+        }
+    }
+
+    private func selectedNodeHUD(_ node: KnowledgeNode) -> some View {
+        let cluster = snapshot.clustersByID[node.clusterID]
+        let outCount = snapshot.outgoingEdges(from: node.id, includeImplicit: false).count
+        let inCount = snapshot.incomingEdges(to: node.id, includeImplicit: false).count
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: node.kind.systemImage)
+                    .foregroundStyle(cluster?.color ?? node.kind.defaultColor)
+                Text(node.title)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(fgPrimary)
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    selectedNodeID = nil
+                    localDepthMode = 0
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.bold())
+                        .foregroundStyle(fgSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                if let cluster {
+                    Text(cluster.name)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(cluster.color.opacity(0.22))
+                        .foregroundStyle(cluster.color)
+                        .clipShape(Capsule())
+                }
+                Text("\(outCount) outgoing • \(inCount) backlinks")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(fgSecondary)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    store.openNode(id: node.id)
+                } label: {
+                    Label("Open", systemImage: "arrow.up.right.square")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 0.52, green: 0.38, blue: 0.96))
+                .controlSize(.large)
+
+                Button {
+                    localDepthMode = (localDepthMode + 1) % 3
+                    simulation.reheat(to: 0.5)
+                } label: {
+                    Label(localDepthMode == 0 ? "Global" : "Local \(localDepthMode)-Hop", systemImage: "scope")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+
+                Button {
+                    isShowingLinkSheet = true
+                } label: {
+                    Label("Link", systemImage: "link")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: 360)
+        .background(panelBg.opacity(0.96))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(panelBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(isDark ? 0.4 : 0.12), radius: 12)
+    }
+
+    private var zoomControlsOverlay: some View {
+        HStack(spacing: 4) {
+            Button {
+                zoomScale = max(0.35, zoomScale - 0.18)
+            } label: {
+                Image(systemName: "minus")
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+
+            Text("\(Int(zoomScale * 100))%")
+                .font(.caption2.monospaced())
+                .frame(width: 42)
+
+            Button {
+                zoomScale = min(2.8, zoomScale + 0.18)
+            } label: {
+                Image(systemName: "plus")
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+
+            Divider().frame(height: 16).overlay(panelBorder)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    panOffset = .zero
+                    zoomScale = 1.0
+                }
+            } label: {
+                Image(systemName: "viewfinder")
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .help("Reset Zoom & Pan")
+        }
+        .foregroundStyle(fgPrimary.opacity(0.88))
+        .padding(.horizontal, 6)
+        .background(panelBg.opacity(0.95))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(panelBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(isDark ? 0.25 : 0.08), radius: 6, y: 2)
+    }
+
+    private var emptyGraphState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.system(size: 48))
+                .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+            Text("Your Knowledge Graph is Empty")
+                .font(.title3.bold())
+                .foregroundStyle(fgPrimary)
+            Text("Install a Docs Pack, link a local project Markdown folder, or create a Learning Path via MCP to see interconnected clusters here.")
+                .font(.callout)
+                .foregroundStyle(fgSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            HStack(spacing: 10) {
+                Button("Manage Docs Packs") {
+                    store.isShowingDocsetCatalog = true
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 0.52, green: 0.38, blue: 0.96))
+                .controlSize(.large)
+
+                Button("Link Local Folder") {
+                    store.linkLocalFolderViaPanel()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            }
+        }
+    }
+
+    private func rebuildGraph(resetPositions: Bool) {
+        snapshot = store.buildGraphSnapshot()
+        if resetPositions {
+            simulation.resetLayout(snapshot: snapshot)
+        } else {
+            simulation.sync(with: snapshot)
+        }
+    }
+
+    private func centerOnNode(_ nodeID: String) {
+        guard let pos = simulation.bodies[nodeID]?.position else { return }
+        withAnimation(.easeInOut(duration: 0.25)) {
+            panOffset = CGSize(width: -pos.x * zoomScale, height: -pos.y * zoomScale)
+        }
+    }
+}
+
+// MARK: - Link Docs Sheet
+
+struct LinkDocsSheet: View {
+    @Environment(DocStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    let snapshot: GraphSnapshot
+    let initialSourceID: String?
+
+    @State private var sourceID: String = ""
+    @State private var targetID: String = ""
+    @State private var relation: EdgeRelationType = .references
+    @State private var note: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Link Two Docs in Knowledge Graph", systemImage: "link.badge.plus")
+                    .font(.headline)
+                Spacer()
+                Button("Cancel") { dismiss() }
+            }
+
+            Form {
+                Picker("From Document", selection: $sourceID) {
+                    ForEach(snapshot.nodes) { node in
+                        Text("\(node.title) (\(node.kind.displayName))").tag(node.id)
+                    }
+                }
+
+                Picker("Relation Type", selection: $relation) {
+                    ForEach(EdgeRelationType.manualCases) { rel in
+                        Text(rel.displayName).tag(rel)
+                    }
+                }
+
+                Picker("To Document", selection: $targetID) {
+                    ForEach(snapshot.nodes.filter { $0.id != sourceID }) { node in
+                        Text("\(node.title) (\(node.kind.displayName))").tag(node.id)
+                    }
+                }
+
+                TextField("Optional context note (why they connect)...", text: $note)
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Text("Tip: You can also write [[Document Title]] inside Markdown notes to auto-link.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Create Link") {
+                    store.addKnowledgeLink(
+                        sourceID: sourceID,
+                        targetID: targetID,
+                        relation: relation,
+                        note: note
+                    )
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(sourceID.isEmpty || targetID.isEmpty || sourceID == targetID)
+            }
+        }
+        .padding(18)
+        .frame(width: 520)
+        .onAppear {
+            if let initID = initialSourceID, snapshot.nodesByID[initID] != nil {
+                sourceID = initID
+            } else {
+                sourceID = snapshot.nodes.first?.id ?? ""
+            }
+            targetID = snapshot.nodes.first(where: { $0.id != sourceID })?.id ?? ""
+        }
+    }
+}

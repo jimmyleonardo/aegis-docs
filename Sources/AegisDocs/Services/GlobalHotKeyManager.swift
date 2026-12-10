@@ -6,6 +6,8 @@ extension Notification.Name {
     static let aegisDocsOpenQuickSearch = Notification.Name("AegisDocsOpenQuickSearch")
     static let aegisDocsNewItem = Notification.Name("AegisDocsNewItem")
     static let aegisDocsToggleSidebar = Notification.Name("AegisDocsToggleSidebar")
+    static let aegisDocsToggleInspector = Notification.Name("AegisDocsToggleInspector")
+    static let aegisDocsOpenGraph = Notification.Name("AegisDocsOpenGraph")
     static let aegisDocsOpenHelp = Notification.Name("AegisDocsOpenHelp")
 }
 

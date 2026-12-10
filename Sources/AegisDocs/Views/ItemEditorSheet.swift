@@ -5,6 +5,7 @@ struct ItemEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let existingItem: DocItem?
+    let presetKind: DocItemKind
     let presetURL: String?
     let presetTitle: String?
 
@@ -19,14 +20,20 @@ struct ItemEditorSheet: View {
     @State private var tagsText: String
     @State private var isFavorite: Bool
 
-    init(existingItem: DocItem? = nil, presetURL: String? = nil, presetTitle: String? = nil) {
+    init(
+        existingItem: DocItem? = nil,
+        presetKind: DocItemKind = .note,
+        presetURL: String? = nil,
+        presetTitle: String? = nil
+    ) {
         self.existingItem = existingItem
+        self.presetKind = presetKind
         self.presetURL = presetURL
         self.presetTitle = presetTitle
 
         _title = State(initialValue: existingItem?.title ?? presetTitle ?? "")
         _subtitle = State(initialValue: existingItem?.subtitle ?? "")
-        _kind = State(initialValue: existingItem?.kind ?? .url)
+        _kind = State(initialValue: existingItem?.kind ?? (presetURL != nil ? .url : presetKind))
         _category = State(initialValue: existingItem?.category ?? .swift)
         _urlString = State(initialValue: existingItem?.urlString ?? presetURL ?? "")
         _language = State(initialValue: existingItem?.language ?? "swift")
@@ -99,7 +106,7 @@ struct ItemEditorSheet: View {
                     }
                 }
 
-                if kind != .url {
+                if kind == .snippet || kind == .cheatSheet {
                     Section("Code Snippet") {
                         Picker("Syntax Language", selection: $language) {
                             ForEach(SyntaxHighlighter.supportedLanguages, id: \.self) { lang in

@@ -44,10 +44,15 @@ struct AegisDocsApp: App {
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("New Documentation / Snippet...") {
+                Button("New Markdown Note (.md)") {
                     NotificationCenter.default.post(name: .aegisDocsNewItem, object: nil)
                 }
                 .keyboardShortcut("n", modifiers: .command)
+
+                Button("New Local .md File on Disk...") {
+                    store.createLocalMarkdownFileViaPanel()
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
 
                 Button("New Web Tab") {
                     store.openURLInNewTab(title: "New Tab", urlString: "https://developer.apple.com/documentation")
@@ -68,10 +73,20 @@ struct AegisDocsApp: App {
             }
 
             CommandMenu("Navigate") {
+                Button("Open Knowledge Graph") {
+                    NotificationCenter.default.post(name: .aegisDocsOpenGraph, object: nil)
+                }
+                .keyboardShortcut("g", modifiers: .command)
+
                 Button("Toggle Left Panel") {
                     NotificationCenter.default.post(name: .aegisDocsToggleSidebar, object: nil)
                 }
                 .keyboardShortcut("\\", modifiers: .command)
+
+                Button("Toggle Right Inspector (Links & Clusters)") {
+                    NotificationCenter.default.post(name: .aegisDocsToggleInspector, object: nil)
+                }
+                .keyboardShortcut("\\", modifiers: [.command, .option])
 
                 Button("Quick Search...") {
                     NotificationCenter.default.post(name: .aegisDocsOpenQuickSearch, object: nil)
@@ -85,6 +100,17 @@ struct AegisDocsApp: App {
                     }
                 }
                 .keyboardShortcut("w", modifiers: .command)
+
+                Divider()
+
+                Picker("Appearance", selection: Binding(
+                    get: { store.themeMode },
+                    set: { store.setThemeMode($0) }
+                )) {
+                    ForEach(AppThemeMode.allCases) { mode in
+                        Label(mode.displayName, systemImage: mode.systemImage).tag(mode)
+                    }
+                }
             }
         }
 

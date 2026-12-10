@@ -1,0 +1,781 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum MarkdownEditorMode: String, CaseIterable, Identifiable {
+    case edit = "Edit"
+    case split = "Split"
+    case preview = "Preview"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .edit: return "pencil"
+        case .split: return "rectangle.split.2x1"
+        case .preview: return "eye"
+        }
+    }
+}
+
+struct MarkdownNoteEditorView: View {
+    @Environment(DocStore.self) private var store
+    let item: DocItem
+
+    @State private var draftTitle: String = ""
+    @State private var draftMarkdown: String = ""
+    @State private var draftCategory: DocCategory = .other
+    @State private var draftTags: [String] = []
+    @State private var newTagText: String = ""
+    @State private var mode: MarkdownEditorMode = .split
+    @State private var isShowingWikiPicker: Bool = false
+    @State private var wikiSearchText: String = ""
+    @State private var saveTask: Task<Void, Never>?
+    @State private var isDirty: Bool = false
+    @FocusState private var isTitleFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topToolbar
+            Divider()
+
+            // Main Obsidian/Notion Page Area
+            VStack(spacing: 0) {
+                pageHeader
+                    .frame(maxWidth: mode == .split ? .infinity : 760, alignment: .leading)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 24)
+                    .padding(.bottom, 14)
+
+                Divider()
+                    .opacity(0.45)
+                    .frame(maxWidth: mode == .split ? .infinity : 760)
+                    .padding(.horizontal, 32)
+
+                Group {
+                    switch mode {
+                    case .edit:
+                        markdownEditorPane
+                            .frame(maxWidth: 760)
+                            .frame(maxWidth: .infinity)
+                    case .preview:
+                        markdownPreviewPane
+                    case .split:
+                        HSplitView {
+                            markdownEditorPane
+                                .frame(minWidth: 260, maxWidth: .infinity)
+                            markdownPreviewPane
+                                .frame(minWidth: 260, maxWidth: .infinity)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+        }
+        .onAppear {
+            loadFromItem(item)
+            if item.title.hasPrefix("Untitled Note") && item.notesMarkdown.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    isTitleFocused = true
+                }
+            }
+        }
+        .onChange(of: item.id) { _, _ in
+            flushSave()
+            loadFromItem(item)
+        }
+        .onDisappear {
+            flushSave()
+        }
+    }
+
+    // MARK: - Top Formatting & Mode Bar
+
+    private var topToolbar: some View {
+        HStack(spacing: 10) {
+            Picker("Mode", selection: $mode) {
+                ForEach(MarkdownEditorMode.allCases) { m in
+                    Label(m.rawValue, systemImage: m.icon).tag(m)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 210)
+
+            Divider().frame(height: 18)
+
+            // Quick Markdown formatting helpers (Notion/Obsidian style)
+            HStack(spacing: 4) {
+                formatButton("H1", help: "Heading 1") { appendSnippet("\n# ") }
+                formatButton("H2", help: "Heading 2") { appendSnippet("\n## ") }
+                formatButton("B", help: "Bold") { appendSnippet("**bold**") }
+                formatButton("` `", help: "Code Block") { appendSnippet("\n```swift\n\n```\n") }
+                formatButton("☑", help: "Checklist") { appendSnippet("\n- [ ] ") }
+
+                Button {
+                    isShowingWikiPicker.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "link")
+                            .font(.caption2.bold())
+                        Text("[[Link]]")
+                            .font(.caption.monospaced().weight(.semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(red: 0.56, green: 0.44, blue: 1.0).opacity(0.16))
+                    .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .help("Insert [[WikiLink]] to connect another doc or course")
+                .popover(isPresented: $isShowingWikiPicker, arrowEdge: .bottom) {
+                    wikiLinkPickerPopover
+                }
+            }
+
+            Spacer()
+
+            HStack(spacing: 8) {
+                Text(isDirty ? "Saving..." : "Saved")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(isDirty ? .orange : .secondary)
+
+                Button {
+                    store.toggleFavorite(item)
+                } label: {
+                    Image(systemName: item.isFavorite ? "star.fill" : "star")
+                        .foregroundStyle(item.isFavorite ? .yellow : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Favorite Note")
+
+                Button {
+                    exportAsMarkdownFile()
+                } label: {
+                    Label("Export .md", systemImage: "square.and.arrow.up")
+                        .font(.callout)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func formatButton(_ label: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: - Notion / Obsidian Page Header (Inline Title + Properties/Tags)
+
+    private var pageHeader: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Untitled Note", text: $draftTitle)
+                .textFieldStyle(.plain)
+                .font(.system(size: 28, weight: .bold))
+                .focused($isTitleFocused)
+                .onChange(of: draftTitle) { _, _ in scheduleAutoSave() }
+
+            // Compact Obsidian Properties Strip
+            HStack(spacing: 10) {
+                Menu {
+                    ForEach(DocCategory.allCases) { cat in
+                        Button {
+                            draftCategory = cat
+                            scheduleAutoSave()
+                        } label: {
+                            Label(cat.rawValue, systemImage: cat.systemImage)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: draftCategory.systemImage)
+                            .font(.caption2)
+                        Text(draftCategory.rawValue)
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(draftCategory.accentColor.opacity(0.15))
+                    .foregroundStyle(draftCategory.accentColor)
+                    .clipShape(Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                // Inline Tags
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(draftTags, id: \.self) { tag in
+                            HStack(spacing: 4) {
+                                Text("#\(tag)")
+                                    .font(.caption)
+                                Button {
+                                    draftTags.removeAll { $0 == tag }
+                                    scheduleAutoSave()
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.secondary.opacity(0.14))
+                            .clipShape(Capsule())
+                        }
+
+                        TextField("+ add tag", text: $newTagText)
+                            .textFieldStyle(.plain)
+                            .font(.caption)
+                            .frame(width: 82)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.secondary.opacity(0.08))
+                            .clipShape(Capsule())
+                            .onSubmit {
+                                addInlineTag()
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Editor & Live Preview Panes
+
+    private struct SlashCommand: Identifiable {
+        let id: String
+        let trigger: String
+        let title: String
+        let icon: String
+        let template: String
+    }
+
+    private var slashCommands: [SlashCommand] {
+        [
+            SlashCommand(id: "h1", trigger: "h1", title: "Heading 1", icon: "textformat.size.larger", template: "# "),
+            SlashCommand(id: "h2", trigger: "h2", title: "Heading 2", icon: "textformat.size", template: "## "),
+            SlashCommand(id: "code", trigger: "code", title: "Code Block", icon: "chevron.left.forwardslash.chevron.right", template: "```swift\n\n```\n"),
+            SlashCommand(id: "checklist", trigger: "checklist", title: "Checklist", icon: "checklist", template: "- [ ] "),
+            SlashCommand(id: "callout", trigger: "callout", title: "Callout Note", icon: "info.circle", template: "> [!NOTE] "),
+            SlashCommand(id: "table", trigger: "table", title: "Markdown Table", icon: "tablecells", template: "| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n"),
+            SlashCommand(id: "quote", trigger: "quote", title: "Quote", icon: "text.quote", template: "> "),
+            SlashCommand(id: "divider", trigger: "divider", title: "Divider", icon: "minus", template: "---\n"),
+            SlashCommand(id: "link", trigger: "link", title: "Insert [[WikiLink]]", icon: "link", template: "[[")
+        ]
+    }
+
+    /// Detects active trailing `[[query` for Obsidian-style instant autocomplete.
+    private var activeWikiAutocompleteQuery: String? {
+        guard let openRange = draftMarkdown.range(of: "[[", options: .backwards) else { return nil }
+        let suffix = String(draftMarkdown[openRange.upperBound...])
+        if suffix.contains("]]") || suffix.contains("\n") || suffix.count > 40 {
+            return nil
+        }
+        return suffix
+    }
+
+    /// Detects active trailing `/command` at start of last line for Notion-style slash menu.
+    private var activeSlashQuery: String? {
+        guard activeWikiAutocompleteQuery == nil else { return nil }
+        let lastLine = draftMarkdown.components(separatedBy: "\n").last ?? ""
+        guard lastLine.hasPrefix("/"), !lastLine.contains(" "), lastLine.count <= 16 else { return nil }
+        return String(lastLine.dropFirst())
+    }
+
+    private var markdownEditorPane: some View {
+        VStack(spacing: 0) {
+            if let wikiQ = activeWikiAutocompleteQuery {
+                liveWikiAutocompleteBar(query: wikiQ)
+            } else if let slashQ = activeSlashQuery {
+                liveSlashCommandBar(query: slashQ)
+            }
+
+            ZStack(alignment: .topLeading) {
+                if draftMarkdown.isEmpty {
+                    Text("Start writing Markdown...\n\nTip: Type [[ to autocomplete WikiLinks, or type / on a new line for Notion-style blocks.")
+                        .font(.system(size: 14, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 18)
+                        .allowsHitTesting(false)
+                }
+
+                TextEditor(text: $draftMarkdown)
+                    .font(.system(size: 14, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
+                    .onChange(of: draftMarkdown) { _, _ in scheduleAutoSave() }
+            }
+        }
+    }
+
+    private func liveWikiAutocompleteBar(query: String) -> some View {
+        let snapshot = store.buildGraphSnapshot(includeSharedTags: false)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matches = snapshot.nodes.filter { node in
+            if node.id == KnowledgeNodeID.doc(item.id) { return false }
+            return q.isEmpty || node.title.lowercased().contains(q)
+        }
+
+        return HStack(spacing: 8) {
+            Label("Link:", systemImage: "link")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(matches.prefix(8)) { node in
+                        Button {
+                            completeWikiLink(with: node.title)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: node.kind.systemImage)
+                                    .font(.caption2)
+                                    .foregroundStyle(node.kind.defaultColor)
+                                Text(node.title)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Color(red: 0.56, green: 0.44, blue: 1.0).opacity(0.14))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if !q.isEmpty && !matches.contains(where: { $0.title.lowercased() == q }) {
+                        Button {
+                            completeWikiLink(with: query)
+                        } label: {
+                            Label("New \"[[\(query)]]\"", systemImage: "plus.circle.fill")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Color.green.opacity(0.15))
+                                .foregroundStyle(.green)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 7)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(Divider(), alignment: .bottom)
+    }
+
+    private func liveSlashCommandBar(query: String) -> some View {
+        let q = query.lowercased()
+        let matches = slashCommands.filter {
+            q.isEmpty || $0.trigger.contains(q) || $0.title.lowercased().contains(q)
+        }
+
+        return HStack(spacing: 8) {
+            Label("Insert:", systemImage: "sparkles")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(matches) { cmd in
+                        Button {
+                            applySlashCommand(cmd)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: cmd.icon)
+                                    .font(.caption2)
+                                Text("/\(cmd.trigger)")
+                                    .font(.caption.monospaced().weight(.semibold))
+                                Text(cmd.title)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.07))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 7)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(Divider(), alignment: .bottom)
+    }
+
+    private func completeWikiLink(with title: String) {
+        if let openRange = draftMarkdown.range(of: "[[", options: .backwards) {
+            draftMarkdown.replaceSubrange(openRange.lowerBound..<draftMarkdown.endIndex, with: "[[\(title)]] ")
+            scheduleAutoSave()
+        }
+    }
+
+    private func applySlashCommand(_ cmd: SlashCommand) {
+        var lines = draftMarkdown.components(separatedBy: "\n")
+        if !lines.isEmpty {
+            lines[lines.count - 1] = cmd.template
+            draftMarkdown = lines.joined(separator: "\n")
+            scheduleAutoSave()
+        }
+    }
+
+    private var markdownPreviewPane: some View {
+        ScrollView {
+            ObsidianMarkdownRenderer(markdown: draftMarkdown) { wikiTarget in
+                store.openOrCreateWikiLink(title: wikiTarget)
+            }
+            .frame(maxWidth: mode == .split ? .infinity : 760, alignment: .leading)
+            .padding(.horizontal, 32)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    // MARK: - [[WikiLink]] Quick Picker Popover
+
+    private var wikiLinkPickerPopover: some View {
+        let snapshot = store.buildGraphSnapshot(includeSharedTags: false)
+        let q = wikiSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = snapshot.nodes.filter { node in
+            if node.id == KnowledgeNodeID.doc(item.id) { return false }
+            return q.isEmpty || node.title.lowercased().contains(q)
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Insert [[WikiLink]]")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
+
+            TextField("Search doc, course, or file...", text: $wikiSearchText)
+                .textFieldStyle(.roundedBorder)
+                .font(.caption)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(filtered.prefix(25)) { node in
+                        Button {
+                            appendSnippet("[[\(node.title)]]")
+                            isShowingWikiPicker = false
+                            wikiSearchText = ""
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: node.kind.systemImage)
+                                    .font(.caption2)
+                                    .foregroundStyle(node.kind.defaultColor)
+                                Text(node.title)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(node.kind.displayName)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(maxHeight: 220)
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    // MARK: - Persistence Helpers
+
+    private func loadFromItem(_ doc: DocItem) {
+        draftTitle = doc.title
+        draftMarkdown = doc.notesMarkdown
+        draftCategory = doc.category
+        draftTags = doc.tags
+        isDirty = false
+    }
+
+    private func addInlineTag() {
+        let clean = newTagText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+            .lowercased()
+        guard !clean.isEmpty else { return }
+        if !draftTags.contains(clean) {
+            draftTags.append(clean)
+            scheduleAutoSave()
+        }
+        newTagText = ""
+    }
+
+    private func appendSnippet(_ snippet: String) {
+        draftMarkdown += snippet
+        scheduleAutoSave()
+    }
+
+    private func scheduleAutoSave() {
+        isDirty = true
+        saveTask?.cancel()
+        saveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            flushSave()
+        }
+    }
+
+    private func flushSave() {
+        saveTask?.cancel()
+        guard isDirty else { return }
+        var updated = item
+        let cleanTitle = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.title = cleanTitle.isEmpty ? "Untitled Note" : cleanTitle
+        updated.notesMarkdown = draftMarkdown
+        updated.category = draftCategory
+        updated.tags = draftTags
+        store.update(updated)
+        store.graphRevision += 1
+        isDirty = false
+    }
+
+    private func exportAsMarkdownFile() {
+        let panel = NSSavePanel()
+        panel.title = "Export Markdown Note"
+        let safeName = (draftTitle.isEmpty ? "Untitled Note" : draftTitle)
+            .replacingOccurrences(of: "/", with: "-")
+        panel.nameFieldStringValue = "\(safeName).md"
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let full = "# \(draftTitle)\n\n\(draftMarkdown)"
+        do {
+            try full.write(to: url, atomically: true, encoding: .utf8)
+            store.showToast("Exported \(url.lastPathComponent)")
+        } catch {
+            store.showToast("Export failed: \(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - Reusable Obsidian Markdown Renderer with Clickable [[WikiLinks]]
+
+struct ObsidianMarkdownRenderer: View {
+    let markdown: String
+    let onTapWikiLink: (String) -> Void
+
+    private enum Block: Identifiable {
+        case heading(id: Int, level: Int, text: String)
+        case codeBlock(id: Int, language: String, code: String)
+        case quote(id: Int, text: String)
+        case checklist(id: Int, checked: Bool, text: String)
+        case bullet(id: Int, text: String)
+        case divider(id: Int)
+        case paragraph(id: Int, text: String)
+
+        var id: Int {
+            switch self {
+            case .heading(let id, _, _),
+                 .codeBlock(let id, _, _),
+                 .quote(let id, _),
+                 .checklist(let id, _, _),
+                 .bullet(let id, _),
+                 .divider(let id),
+                 .paragraph(let id, _):
+                return id
+            }
+        }
+    }
+
+    var body: some View {
+        let blocks = parseBlocks(markdown)
+        VStack(alignment: .leading, spacing: 10) {
+            if blocks.isEmpty {
+                Text("Preview will appear here as you type...")
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+            } else {
+                ForEach(blocks) { block in
+                    renderBlock(block)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func renderBlock(_ block: Block) -> some View {
+        switch block {
+        case .heading(_, let level, let text):
+            Text(inlineAttributed(text))
+                .font(level == 1 ? .title.bold() : (level == 2 ? .title2.bold() : .title3.weight(.semibold)))
+                .padding(.top, level == 1 ? 8 : 4)
+                .textSelection(.enabled)
+
+        case .codeBlock(_, let language, let code):
+            VStack(alignment: .leading, spacing: 4) {
+                if !language.isEmpty {
+                    Text(language.uppercased())
+                        .font(.caption2.monospaced().bold())
+                        .foregroundStyle(.secondary)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(SyntaxHighlighter.highlight(code, language: language.isEmpty ? "swift" : language))
+                        .font(.system(size: 13, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.18), lineWidth: 1))
+
+        case .quote(_, let text):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color(red: 0.56, green: 0.44, blue: 1.0))
+                    .frame(width: 3)
+                lineWithWikiLinks(text)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+
+        case .checklist(_, let checked, let text):
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(checked ? Color.green : Color.secondary)
+                    .padding(.top, 2)
+                lineWithWikiLinks(text)
+                    .strikethrough(checked, color: .secondary)
+                    .foregroundStyle(checked ? .secondary : .primary)
+            }
+
+        case .bullet(_, let text):
+            HStack(alignment: .top, spacing: 8) {
+                Text("•")
+                    .font(.body.bold())
+                    .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+                lineWithWikiLinks(text)
+            }
+            .padding(.leading, 4)
+
+        case .divider:
+            Divider().padding(.vertical, 4)
+
+        case .paragraph(_, let text):
+            lineWithWikiLinks(text)
+        }
+    }
+
+    @ViewBuilder
+    private func lineWithWikiLinks(_ text: String) -> some View {
+        let wikiTargets = KnowledgeGraphEngine.extractWikiLinks(from: text)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(inlineAttributed(text))
+                .font(.body)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !wikiTargets.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(wikiTargets, id: \.self) { target in
+                        Button {
+                            onTapWikiLink(target)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.right.square")
+                                    .font(.caption2)
+                                Text("[[\(target)]]")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color(red: 0.56, green: 0.44, blue: 1.0).opacity(0.16))
+                            .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func inlineAttributed(_ raw: String) -> AttributedString {
+        (try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(raw)
+    }
+
+    private func parseBlocks(_ raw: String) -> [Block] {
+        let lines = raw.components(separatedBy: "\n")
+        var blocks: [Block] = []
+        var idx = 0
+        var blockID = 0
+
+        while idx < lines.count {
+            let line = lines[idx]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.hasPrefix("```") {
+                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                var codeLines: [String] = []
+                idx += 1
+                while idx < lines.count && !lines[idx].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    codeLines.append(lines[idx])
+                    idx += 1
+                }
+                blocks.append(.codeBlock(id: blockID, language: lang, code: codeLines.joined(separator: "\n")))
+                blockID += 1
+                idx += 1
+                continue
+            }
+
+            if trimmed.isEmpty {
+                idx += 1
+                continue
+            }
+
+            if trimmed == "---" || trimmed == "***" {
+                blocks.append(.divider(id: blockID))
+            } else if trimmed.hasPrefix("### ") {
+                blocks.append(.heading(id: blockID, level: 3, text: String(trimmed.dropFirst(4))))
+            } else if trimmed.hasPrefix("## ") {
+                blocks.append(.heading(id: blockID, level: 2, text: String(trimmed.dropFirst(3))))
+            } else if trimmed.hasPrefix("# ") {
+                blocks.append(.heading(id: blockID, level: 1, text: String(trimmed.dropFirst(2))))
+            } else if trimmed.hasPrefix("> ") {
+                blocks.append(.quote(id: blockID, text: String(trimmed.dropFirst(2))))
+            } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
+                blocks.append(.checklist(id: blockID, checked: true, text: String(trimmed.dropFirst(6))))
+            } else if trimmed.hasPrefix("- [ ] ") {
+                blocks.append(.checklist(id: blockID, checked: false, text: String(trimmed.dropFirst(6))))
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                blocks.append(.bullet(id: blockID, text: String(trimmed.dropFirst(2))))
+            } else {
+                blocks.append(.paragraph(id: blockID, text: trimmed))
+            }
+
+            blockID += 1
+            idx += 1
+        }
+        return blocks
+    }
+}

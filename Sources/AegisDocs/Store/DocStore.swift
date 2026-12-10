@@ -11,6 +11,14 @@ final class DocStore {
     var learningPaths: [LearningPath] = []
     var localFolders: [LocalDocFolder] = []
     var localFiles: [LocalDocFile] = []
+    var knowledgeLinks: [KnowledgeLink] = []
+    var mcpFindings: [MCPFindingRecord] = []
+    var blueprints: [ProjectBlueprint] = []
+    var canvasBoard: SpatialCanvasBoard = SpatialCanvasBoard()
+    var graphClusteringMode: GraphClusteringMode = .autoCluster
+    var graphIncludeSharedTags: Bool = true
+    var focusedGraphNodeID: String?
+    var graphRevision: Int = 0
     var selectedFilter: SidebarFilter = .all
     var searchQuery: String = ""
 
@@ -27,13 +35,15 @@ final class DocStore {
     var isPresentingNewCourseSheet: Bool = false
     var editingItem: DocItem?
     var isPresentingNewItemSheet: Bool = false
+    var newItemPresetKind: DocItemKind = .note
     var newItemPresetURL: String?
     var newItemPresetTitle: String?
     var toastMessage: String?
 
-    // Live MCP status & iCloud Sync
+    // Live MCP status, Theme & iCloud Sync
     var mcpManager = MCPClientManager()
     var isICloudSyncEnabled: Bool = false
+    var themeMode: AppThemeMode = .system
 
     private let fileManager = FileManager.default
     private let encoder: JSONEncoder
@@ -41,6 +51,8 @@ final class DocStore {
     private var lastLibraryModDate: Date?
     private var lastPathsModDate: Date?
     private var lastFoldersModDate: Date?
+    private var lastGraphModDate: Date?
+    private var lastBlueprintsModDate: Date?
     private var watcherTask: Task<Void, Never>?
 
     var localAppSupportDir: URL {
@@ -92,6 +104,18 @@ final class DocStore {
         appSupportDir.appendingPathComponent("local_folders.json")
     }
 
+    var knowledgeGraphFileURL: URL {
+        appSupportDir.appendingPathComponent("knowledge_graph.json")
+    }
+
+    var blueprintsFileURL: URL {
+        appSupportDir.appendingPathComponent("blueprints.json")
+    }
+
+    var canvasBoardFileURL: URL {
+        appSupportDir.appendingPathComponent("canvas_board.json")
+    }
+
     var offlineArchivesDir: URL {
         let dir = appSupportDir.appendingPathComponent("offline_archives", isDirectory: true)
         if !fileManager.fileExists(atPath: dir.path) {
@@ -111,9 +135,13 @@ final class DocStore {
         self.decoder = dec
 
         loadStorageConfig()
+        loadThemePreference()
         load()
         loadLearningPaths()
         loadLocalFolders()
+        loadKnowledgeGraph()
+        loadBlueprints()
+        loadCanvasBoard()
         mcpManager.refreshStatuses()
         if let firstPath = learningPaths.first {
             openLearningPathInTab(firstPath)
@@ -175,6 +203,37 @@ final class DocStore {
                let decoded = try? decoder.decode([LocalDocFolder].self, from: data) {
                 localFolders = decoded
                 scanLocalFolders()
+            }
+        }
+
+        if let mod = fileModDate(knowledgeGraphFileURL),
+           lastGraphModDate == nil || mod > lastGraphModDate! {
+            let prevLinkCount = knowledgeLinks.count
+            let prevFindingCount = mcpFindings.count
+            lastGraphModDate = mod
+            if let data = try? Data(contentsOf: knowledgeGraphFileURL),
+               let decoded = try? decoder.decode(KnowledgeGraphStoreData.self, from: data) {
+                knowledgeLinks = decoded.links
+                mcpFindings = decoded.findings
+                graphRevision += 1
+                if decoded.findings.count > prevFindingCount, let newest = decoded.findings.first {
+                    showToast("MCP Finding from \(newest.sourceMCP): \"\(newest.title)\"")
+                } else if decoded.links.count > prevLinkCount {
+                    showToast("Knowledge Graph updated via MCP (+\(decoded.links.count - prevLinkCount) links)")
+                }
+            }
+        }
+
+        if let mod = fileModDate(blueprintsFileURL),
+           lastBlueprintsModDate == nil || mod > lastBlueprintsModDate! {
+            let prevCount = blueprints.count
+            lastBlueprintsModDate = mod
+            if let data = try? Data(contentsOf: blueprintsFileURL),
+               let decoded = try? decoder.decode([ProjectBlueprint].self, from: data) {
+                blueprints = decoded
+                if decoded.count > prevCount, let newest = decoded.first {
+                    showToast("New Blueprint synced from MCP: \"\(newest.title)\"")
+                }
             }
         }
     }
@@ -252,6 +311,7 @@ final class DocStore {
             save()
             saveLearningPaths()
             saveLocalFolders()
+            saveKnowledgeGraph()
             showToast("iCloud Drive Sync enabled! Syncing via iCloud Drive/AegisDocs")
         } else {
             isICloudSyncEnabled = false
@@ -259,7 +319,46 @@ final class DocStore {
             save()
             saveLearningPaths()
             saveLocalFolders()
+            saveKnowledgeGraph()
             showToast("iCloud Drive Sync disabled (using local storage)")
+        }
+    }
+
+    func setThemeMode(_ mode: AppThemeMode) {
+        themeMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "AegisDocs.themeMode")
+        applyAppAppearance(mode)
+    }
+
+    func applyCurrentTheme() {
+        applyAppAppearance(themeMode)
+    }
+
+    private func loadThemePreference() {
+        if let raw = UserDefaults.standard.string(forKey: "AegisDocs.themeMode"),
+           let saved = AppThemeMode(rawValue: raw) {
+            themeMode = saved
+        } else {
+            themeMode = .system
+        }
+        applyAppAppearance(themeMode)
+    }
+
+    private func applyAppAppearance(_ mode: AppThemeMode) {
+        let target: NSAppearance?
+        switch mode {
+        case .system:
+            target = nil
+        case .light:
+            target = NSAppearance(named: .aqua)
+        case .dark:
+            target = NSAppearance(named: .darkAqua)
+        }
+        if let app = NSApp {
+            app.appearance = target
+            for window in app.windows {
+                window.appearance = target
+            }
         }
     }
 
@@ -701,6 +800,487 @@ final class DocStore {
         let tab = WorkspaceTab.dashboardTab()
         openTabs.insert(tab, at: 0)
         activeTabID = tab.id
+    }
+
+    func openGraphTab(focusNodeID: String? = nil) {
+        if let focusNodeID {
+            focusedGraphNodeID = focusNodeID
+        }
+        if let existing = openTabs.first(where: { $0.tabKind == .graph }) {
+            activeTabID = existing.id
+            return
+        }
+        let tab = WorkspaceTab.graphTab()
+        openTabs.append(tab)
+        activeTabID = tab.id
+    }
+
+    func openCanvasTab() {
+        if let existing = openTabs.first(where: { $0.tabKind == .canvas }) {
+            activeTabID = existing.id
+            return
+        }
+        let tab = WorkspaceTab.canvasTab()
+        openTabs.append(tab)
+        activeTabID = tab.id
+    }
+
+    // MARK: - Project Blueprints Persistence & Operations
+
+    func loadBlueprints() {
+        if fileManager.fileExists(atPath: blueprintsFileURL.path),
+           let data = try? Data(contentsOf: blueprintsFileURL),
+           let decoded = try? decoder.decode([ProjectBlueprint].self, from: data) {
+            blueprints = decoded
+            lastBlueprintsModDate = fileModDate(blueprintsFileURL)
+        } else {
+            blueprints = []
+        }
+    }
+
+    func saveBlueprints() {
+        do {
+            let data = try encoder.encode(blueprints)
+            try data.write(to: blueprintsFileURL, options: .atomic)
+            lastBlueprintsModDate = fileModDate(blueprintsFileURL)
+        } catch {
+            showToast("Failed to save blueprints: \(error.localizedDescription)")
+        }
+    }
+
+    func blueprint(for id: UUID?) -> ProjectBlueprint? {
+        guard let id else { return nil }
+        return blueprints.first { $0.id == id }
+    }
+
+    func createBlueprint(title: String = "New Project Blueprint") {
+        let bp = ProjectBlueprint(title: title)
+        blueprints.insert(bp, at: 0)
+        saveBlueprints()
+        openBlueprintInTab(bp)
+        showToast("Created Blueprint \"\(title)\"")
+    }
+
+    func openBlueprintInTab(_ bp: ProjectBlueprint) {
+        if let existing = openTabs.first(where: { $0.blueprintID == bp.id }) {
+            activeTabID = existing.id
+            return
+        }
+        let tab = WorkspaceTab(blueprint: bp)
+        openTabs.append(tab)
+        activeTabID = tab.id
+    }
+
+    func updateBlueprint(_ bp: ProjectBlueprint) {
+        guard let idx = blueprints.firstIndex(where: { $0.id == bp.id }) else { return }
+        blueprints[idx] = bp
+        for tIdx in openTabs.indices where openTabs[tIdx].blueprintID == bp.id {
+            openTabs[tIdx].title = bp.title
+        }
+        saveBlueprints()
+    }
+
+    func deleteBlueprint(_ bp: ProjectBlueprint) {
+        blueprints.removeAll { $0.id == bp.id }
+        openTabs.removeAll { $0.blueprintID == bp.id }
+        if let activeID = activeTabID, !openTabs.contains(where: { $0.id == activeID }) {
+            activeTabID = openTabs.last?.id
+        }
+        saveBlueprints()
+        showToast("Deleted Blueprint \"\(bp.title)\"")
+    }
+
+    func addNode(_ nodeID: String, toBlueprint blueprintID: UUID) {
+        guard let idx = blueprints.firstIndex(where: { $0.id == blueprintID }) else { return }
+        if !blueprints[idx].linkedNodeIDs.contains(nodeID) {
+            blueprints[idx].linkedNodeIDs.append(nodeID)
+            blueprints[idx].updatedAt = Date()
+            saveBlueprints()
+        }
+    }
+
+    func removeNode(_ nodeID: String, fromBlueprint blueprintID: UUID) {
+        guard let idx = blueprints.firstIndex(where: { $0.id == blueprintID }) else { return }
+        blueprints[idx].linkedNodeIDs.removeAll { $0 == nodeID }
+        blueprints[idx].updatedAt = Date()
+        saveBlueprints()
+    }
+
+    func addBlueprintTask(blueprintID: UUID, title: String) {
+        guard let idx = blueprints.firstIndex(where: { $0.id == blueprintID }) else { return }
+        blueprints[idx].tasks.append(BlueprintTask(title: title))
+        blueprints[idx].updatedAt = Date()
+        saveBlueprints()
+    }
+
+    func toggleBlueprintTask(blueprintID: UUID, taskID: UUID) {
+        guard let idx = blueprints.firstIndex(where: { $0.id == blueprintID }),
+              let tIdx = blueprints[idx].tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        blueprints[idx].tasks[tIdx].isDone.toggle()
+        blueprints[idx].updatedAt = Date()
+        saveBlueprints()
+    }
+
+    func deleteBlueprintTask(blueprintID: UUID, taskID: UUID) {
+        guard let idx = blueprints.firstIndex(where: { $0.id == blueprintID }) else { return }
+        blueprints[idx].tasks.removeAll { $0.id == taskID }
+        blueprints[idx].updatedAt = Date()
+        saveBlueprints()
+    }
+
+    func buildMarkdownContext(for bp: ProjectBlueprint) -> String {
+        let snapshot = buildGraphSnapshot(includeSharedTags: false)
+        var out = "# Blueprint: \(bp.title) [\(bp.status.rawValue)]\n"
+        if !bp.goal.isEmpty { out += "\n## Goal\n\(bp.goal)\n" }
+        if !bp.tasks.isEmpty {
+            out += "\n## Build Checklist\n"
+            for t in bp.tasks {
+                out += "- [\(t.isDone ? "x" : " ")] \(t.title)\n"
+            }
+        }
+        if !bp.notesMarkdown.isEmpty {
+            out += "\n## Architecture Decisions\n\(bp.notesMarkdown)\n"
+        }
+        if !bp.linkedNodeIDs.isEmpty {
+            out += "\n## Linked Support Docs\n"
+            for id in bp.linkedNodeIDs {
+                if let node = snapshot.nodesByID[id] {
+                    out += "\n### \(node.title) (\(node.kind.displayName))\n\(String(node.searchableText.prefix(1600)))\n"
+                }
+            }
+        }
+        return out
+    }
+
+    // MARK: - Spatial Canvas Persistence & Operations
+
+    func loadCanvasBoard() {
+        if fileManager.fileExists(atPath: canvasBoardFileURL.path),
+           let data = try? Data(contentsOf: canvasBoardFileURL),
+           let decoded = try? decoder.decode(SpatialCanvasBoard.self, from: data) {
+            canvasBoard = decoded
+        } else {
+            canvasBoard = SpatialCanvasBoard()
+        }
+    }
+
+    func saveCanvasBoard() {
+        canvasBoard.updatedAt = Date()
+        if let data = try? encoder.encode(canvasBoard) {
+            try? data.write(to: canvasBoardFileURL, options: .atomic)
+        }
+    }
+
+    func addCanvasCard(_ card: CanvasCard) {
+        canvasBoard.cards.append(card)
+        saveCanvasBoard()
+    }
+
+    func updateCanvasCard(_ card: CanvasCard, persist: Bool = true) {
+        guard let idx = canvasBoard.cards.firstIndex(where: { $0.id == card.id }) else { return }
+        canvasBoard.cards[idx] = card
+        if persist { saveCanvasBoard() }
+    }
+
+    func deleteCanvasCard(_ id: UUID) {
+        canvasBoard.cards.removeAll { $0.id == id }
+        canvasBoard.connections.removeAll { $0.fromCardID == id || $0.toCardID == id }
+        saveCanvasBoard()
+    }
+
+    func addCanvasConnection(from: UUID, to: UUID) {
+        guard from != to else { return }
+        if !canvasBoard.connections.contains(where: { $0.fromCardID == from && $0.toCardID == to }) {
+            canvasBoard.connections.append(CanvasConnection(fromCardID: from, toCardID: to))
+            saveCanvasBoard()
+        }
+    }
+
+    func clearCanvasBoard() {
+        canvasBoard.cards.removeAll()
+        canvasBoard.connections.removeAll()
+        saveCanvasBoard()
+        showToast("Cleared Architecture Canvas")
+    }
+
+    // MARK: - Git / Obsidian-Compatible Vault Export (.md Folder with YAML Frontmatter)
+
+    func exportVaultToMarkdownFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Export All Notes & Docs as Obsidian/Git .md Vault"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Export Vault Here"
+
+        guard panel.runModal() == .OK, let dirURL = panel.url else { return }
+        let vaultDir = dirURL.appendingPathComponent("AegisDocs-Vault", isDirectory: true)
+        try? fileManager.createDirectory(at: vaultDir, withIntermediateDirectories: true)
+
+        var exported = 0
+        for item in items {
+            let safeName = item.title
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let fileURL = vaultDir.appendingPathComponent("\(safeName.isEmpty ? item.id.uuidString : safeName).md")
+
+            var md = "---\n"
+            md += "title: \"\(item.title.replacingOccurrences(of: "\"", with: "\\\""))\"\n"
+            md += "type: \(item.kind.rawValue)\n"
+            md += "category: \(item.category.rawValue)\n"
+            if !item.tags.isEmpty {
+                md += "tags: [\(item.tags.joined(separator: ", "))]\n"
+            }
+            if let url = item.urlString, !url.isEmpty {
+                md += "source: \(url)\n"
+            }
+            md += "---\n\n# \(item.title)\n\n"
+            if !item.subtitle.isEmpty { md += "> \(item.subtitle)\n\n" }
+            if !item.notesMarkdown.isEmpty { md += "\(item.notesMarkdown)\n\n" }
+            if !item.code.isEmpty { md += "```\(item.language)\n\(item.code)\n```\n" }
+
+            if (try? md.write(to: fileURL, atomically: true, encoding: .utf8)) != nil {
+                exported += 1
+            }
+        }
+
+        showToast("Exported \(exported) .md files to \(vaultDir.lastPathComponent)")
+        NSWorkspace.shared.open(vaultDir)
+    }
+
+    // MARK: - Knowledge Graph Persistence & Operations
+
+    func loadKnowledgeGraph() {
+        if fileManager.fileExists(atPath: knowledgeGraphFileURL.path),
+           let data = try? Data(contentsOf: knowledgeGraphFileURL),
+           let decoded = try? decoder.decode(KnowledgeGraphStoreData.self, from: data) {
+            knowledgeLinks = decoded.links
+            mcpFindings = decoded.findings
+            lastGraphModDate = fileModDate(knowledgeGraphFileURL)
+        } else {
+            knowledgeLinks = []
+            mcpFindings = []
+        }
+    }
+
+    func saveKnowledgeGraph() {
+        let payload = KnowledgeGraphStoreData(version: 1, links: knowledgeLinks, findings: mcpFindings)
+        do {
+            let data = try encoder.encode(payload)
+            try data.write(to: knowledgeGraphFileURL, options: .atomic)
+            lastGraphModDate = fileModDate(knowledgeGraphFileURL)
+            graphRevision += 1
+        } catch {
+            showToast("Failed to save knowledge graph: \(error.localizedDescription)")
+        }
+    }
+
+    func buildGraphSnapshot(
+        mode: GraphClusteringMode? = nil,
+        includeSharedTags: Bool? = nil
+    ) -> GraphSnapshot {
+        KnowledgeGraphEngine.buildSnapshot(
+            items: items,
+            learningPaths: learningPaths,
+            localFiles: localFiles,
+            persistedLinks: knowledgeLinks,
+            clusteringMode: mode ?? graphClusteringMode,
+            includeSharedTagEdges: includeSharedTags ?? graphIncludeSharedTags
+        )
+    }
+
+    var activeNodeID: String? {
+        guard let tab = activeTab else { return nil }
+        if let itemID = tab.itemID {
+            return KnowledgeNodeID.doc(itemID)
+        }
+        if let pathID = tab.learningPathID {
+            return KnowledgeNodeID.path(pathID)
+        }
+        if let filePath = tab.localFilePath {
+            return KnowledgeNodeID.local(filePath)
+        }
+        return nil
+    }
+
+    func openNode(id nodeID: String) {
+        if nodeID.hasPrefix("doc:") {
+            let raw = String(nodeID.dropFirst(4))
+            if let uuid = UUID(uuidString: raw), let doc = item(for: uuid) {
+                openInTab(doc)
+            }
+        } else if nodeID.hasPrefix("path:") {
+            let raw = String(nodeID.dropFirst(5))
+            if let uuid = UUID(uuidString: raw), let path = learningPath(for: uuid) {
+                openLearningPathInTab(path)
+            }
+        } else if nodeID.hasPrefix("local:") {
+            let filePath = String(nodeID.dropFirst(6))
+            if let file = localFiles.first(where: { $0.filePath == filePath }) {
+                openLocalFileInTab(file)
+            } else if fileManager.fileExists(atPath: filePath) {
+                let url = URL(fileURLWithPath: filePath)
+                let fallback = LocalDocFile(
+                    folderName: url.deletingLastPathComponent().lastPathComponent,
+                    relativePath: url.lastPathComponent,
+                    filePath: filePath,
+                    fileExtension: url.pathExtension.lowercased()
+                )
+                openLocalFileInTab(fallback)
+            }
+        }
+    }
+
+    /// Obsidian/Notion-style instant blank Markdown Note creation — zero modal friction.
+    func createInstantMarkdownNote(title: String? = nil, initialMarkdown: String = "", tags: [String] = []) {
+        let baseTitle = title ?? nextUntitledNoteTitle()
+        let note = DocItem(
+            title: baseTitle,
+            subtitle: "",
+            kind: .note,
+            category: .other,
+            urlString: nil,
+            code: "",
+            language: "markdown",
+            notesMarkdown: initialMarkdown,
+            tags: tags,
+            isFavorite: false
+        )
+        items.insert(note, at: 0)
+        save()
+        graphRevision += 1
+        openInTab(note)
+        showToast("Created Markdown Note \"\(baseTitle)\"")
+    }
+
+    private func nextUntitledNoteTitle() -> String {
+        let existing = Set(items.map { $0.title.lowercased() })
+        if !existing.contains("untitled note") {
+            return "Untitled Note"
+        }
+        var n = 2
+        while existing.contains("untitled note \(n)") {
+            n += 1
+        }
+        return "Untitled Note \(n)"
+    }
+
+    /// Opens a Save panel to create a real `.md` file on disk (defaults to first linked Local Vault folder if any) and opens it for live editing.
+    func createLocalMarkdownFileViaPanel() {
+        let panel = NSSavePanel()
+        panel.title = "New Markdown File (.md)"
+        panel.nameFieldStringValue = "New Note.md"
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        if let firstFolder = localFolders.first {
+            panel.directoryURL = URL(fileURLWithPath: firstFolder.path)
+        }
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let title = url.deletingPathExtension().lastPathComponent
+        let starter = "# \(title)\n\nWrite your thoughts here. Use `[[Other Doc]]` to link to any note, course, or file.\n"
+        do {
+            try starter.write(to: url, atomically: true, encoding: .utf8)
+            let parentPath = url.deletingLastPathComponent().path
+            if !localFolders.contains(where: { url.path.hasPrefix($0.path) }) {
+                let folder = LocalDocFolder(name: url.deletingLastPathComponent().lastPathComponent, path: parentPath)
+                localFolders.insert(folder, at: 0)
+                saveLocalFolders()
+            }
+            scanLocalFolders()
+            let localFile = LocalDocFile(
+                folderName: url.deletingLastPathComponent().lastPathComponent,
+                relativePath: url.lastPathComponent,
+                filePath: url.path,
+                fileExtension: "md"
+            )
+            openLocalFileInTab(localFile)
+            graphRevision += 1
+            showToast("Created \(url.lastPathComponent)")
+        } catch {
+            showToast("Failed to create .md file: \(error.localizedDescription)")
+        }
+    }
+
+    /// Resolves a `[[WikiLink]]` title and opens it (or creates a new Markdown note if it doesn't exist yet — just like Obsidian!).
+    func openOrCreateWikiLink(title rawTitle: String) {
+        let clean = rawTitle
+            .components(separatedBy: "|").first?
+            .components(separatedBy: "#").first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? rawTitle
+        guard !clean.isEmpty else { return }
+
+        let snapshot = buildGraphSnapshot(includeSharedTags: false)
+        let lower = clean.lowercased()
+        if let match = snapshot.nodes.first(where: { $0.title.lowercased() == lower })
+            ?? snapshot.nodes.first(where: { $0.title.lowercased() == "\(lower).md" }) {
+            openNode(id: match.id)
+            return
+        }
+
+        // Just like Obsidian: clicking a non-existent [[WikiLink]] creates the note immediately!
+        createInstantMarkdownNote(title: clean, initialMarkdown: "# \(clean)\n\n")
+    }
+
+    func addKnowledgeLink(
+        sourceID: String,
+        targetID: String,
+        relation: EdgeRelationType = .relatedTo,
+        note: String = "",
+        sourceMCP: String? = nil
+    ) {
+        guard sourceID != targetID else { return }
+        if knowledgeLinks.contains(where: { $0.sourceID == sourceID && $0.targetID == targetID && $0.relation == relation }) {
+            showToast("Link already exists")
+            return
+        }
+        let link = KnowledgeLink(
+            sourceID: sourceID,
+            targetID: targetID,
+            relation: relation,
+            note: note,
+            sourceMCP: sourceMCP
+        )
+        knowledgeLinks.insert(link, at: 0)
+        saveKnowledgeGraph()
+        showToast("Linked docs (\(relation.displayName))")
+    }
+
+    func removeKnowledgeLink(id: UUID) {
+        knowledgeLinks.removeAll { $0.id == id }
+        saveKnowledgeGraph()
+        showToast("Removed link")
+    }
+
+    func autoLinkHighConfidenceSuggestions() {
+        let snapshot = buildGraphSnapshot(includeSharedTags: false)
+        var added = 0
+        for node in snapshot.nodes {
+            let suggestions = KnowledgeGraphEngine.suggestLinks(for: node.id, in: snapshot, limit: 2)
+            for s in suggestions where s.score >= 32 {
+                let exists = knowledgeLinks.contains {
+                    ($0.sourceID == s.sourceID && $0.targetID == s.targetID) ||
+                    ($0.sourceID == s.targetID && $0.targetID == s.sourceID)
+                }
+                if !exists {
+                    knowledgeLinks.append(KnowledgeLink(
+                        sourceID: s.sourceID,
+                        targetID: s.targetID,
+                        relation: .relatedTo,
+                        note: "Auto-linked: \(s.reason)",
+                        sourceMCP: "auto"
+                    ))
+                    added += 1
+                }
+            }
+        }
+        if added > 0 {
+            saveKnowledgeGraph()
+            showToast("Auto-connected \(added) related docs!")
+        } else {
+            showToast("Graph is already well connected")
+        }
     }
 
     func openLearningPathInTab(_ path: LearningPath, lessonID: UUID? = nil) {

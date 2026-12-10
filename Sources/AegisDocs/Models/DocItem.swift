@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 
 enum DocItemKind: String, Codable, CaseIterable, Identifiable {
+    case note = "note"
     case url = "url"
     case snippet = "snippet"
     case cheatSheet = "cheatSheet"
@@ -10,6 +11,7 @@ enum DocItemKind: String, Codable, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
+        case .note: return "Markdown Note"
         case .url: return "URL / Tutorial"
         case .snippet: return "Code Snippet"
         case .cheatSheet: return "Cheat Sheet"
@@ -18,6 +20,7 @@ enum DocItemKind: String, Codable, CaseIterable, Identifiable {
 
     var shortLabel: String {
         switch self {
+        case .note: return "MD"
         case .url: return "URL"
         case .snippet: return "Snippet"
         case .cheatSheet: return "Cheat Sheet"
@@ -26,6 +29,7 @@ enum DocItemKind: String, Codable, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
+        case .note: return "doc.richtext"
         case .url: return "globe"
         case .snippet: return "chevron.left.forwardslash.chevron.right"
         case .cheatSheet: return "list.bullet.rectangle.portrait"
@@ -34,6 +38,7 @@ enum DocItemKind: String, Codable, CaseIterable, Identifiable {
 
     var badgeColor: Color {
         switch self {
+        case .note: return Color(red: 0.56, green: 0.44, blue: 1.0)
         case .url: return .blue
         case .snippet: return .purple
         case .cheatSheet: return .orange
@@ -237,6 +242,7 @@ enum SidebarFilter: Hashable, Identifiable {
 }
 
 enum WorkspaceTabContentKind: String, Codable, Hashable {
+    case note
     case url
     case snippet
     case cheatSheet
@@ -244,9 +250,13 @@ enum WorkspaceTabContentKind: String, Codable, Hashable {
     case localFile
     case dashboard
     case playground
+    case graph
+    case blueprint
+    case canvas
 
     var systemImage: String {
         switch self {
+        case .note: return "doc.richtext"
         case .url: return "globe"
         case .snippet: return "chevron.left.forwardslash.chevron.right"
         case .cheatSheet: return "list.bullet.rectangle.portrait"
@@ -254,6 +264,9 @@ enum WorkspaceTabContentKind: String, Codable, Hashable {
         case .localFile: return "doc.text.fill"
         case .dashboard: return "square.grid.2x2.fill"
         case .playground: return "play.rectangle.fill"
+        case .graph: return "point.3.connected.trianglepath.dotted"
+        case .blueprint: return "compass.drawing"
+        case .canvas: return "rectangle.3.group"
         }
     }
 }
@@ -262,6 +275,7 @@ struct WorkspaceTab: Identifiable, Hashable {
     let id: UUID
     var itemID: UUID?
     var learningPathID: UUID?
+    var blueprintID: UUID?
     var localFilePath: String?
     var title: String
     var tabKind: WorkspaceTabContentKind
@@ -274,6 +288,7 @@ struct WorkspaceTab: Identifiable, Hashable {
         self.localFilePath = nil
         self.title = item.title
         switch item.kind {
+        case .note: self.tabKind = .note
         case .url: self.tabKind = .url
         case .snippet: self.tabKind = .snippet
         case .cheatSheet: self.tabKind = .cheatSheet
@@ -324,6 +339,31 @@ struct WorkspaceTab: Identifiable, Hashable {
         tab.urlString = nil
         return tab
     }
+
+    static func graphTab() -> WorkspaceTab {
+        var tab = WorkspaceTab(title: "Knowledge Graph", urlString: "")
+        tab.tabKind = .graph
+        tab.urlString = nil
+        return tab
+    }
+
+    static func canvasTab() -> WorkspaceTab {
+        var tab = WorkspaceTab(title: "Architecture Canvas", urlString: "")
+        tab.tabKind = .canvas
+        tab.urlString = nil
+        return tab
+    }
+
+    init(id: UUID = UUID(), blueprint: ProjectBlueprint) {
+        self.id = id
+        self.itemID = nil
+        self.learningPathID = nil
+        self.blueprintID = blueprint.id
+        self.localFilePath = nil
+        self.title = blueprint.title
+        self.tabKind = .blueprint
+        self.urlString = nil
+    }
 }
 
 struct AegisDocsExportBundle: Codable {
@@ -331,4 +371,36 @@ struct AegisDocsExportBundle: Codable {
     var exportedAt: Date = Date()
     var items: [DocItem]
     var learningPaths: [LearningPath]?
+}
+
+enum AppThemeMode: String, Codable, CaseIterable, Identifiable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.fill"
+        }
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
 }

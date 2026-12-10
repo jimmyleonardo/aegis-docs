@@ -7,24 +7,10 @@ struct HelpAboutSheet: View {
         VStack(spacing: 0) {
             // Header / About Banner
             HStack(spacing: 16) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.16, green: 0.12, blue: 0.42),
-                                    Color(red: 0.36, green: 0.22, blue: 0.72),
-                                    Color(red: 0.12, green: 0.44, blue: 0.78)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 60, height: 60)
-                    Image(systemName: "books.vertical.fill")
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(.white)
-                }
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 64, height: 64)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
