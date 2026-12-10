@@ -1,10 +1,76 @@
+import AppKit
+import Observation
 import SwiftUI
+
+struct AccentColorPreset: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let hex: String
+
+    var color: Color { Color(hex: hex) ?? Color(red: 0.54, green: 0.42, blue: 0.98) }
+
+    static let presets: [AccentColorPreset] = [
+        AccentColorPreset(id: "violet", name: "Obsidian Violet", hex: "#8A6BFA"),
+        AccentColorPreset(id: "blue", name: "Electric Blue", hex: "#3B82F6"),
+        AccentColorPreset(id: "teal", name: "Emerald Teal", hex: "#10B981"),
+        AccentColorPreset(id: "cyan", name: "Sky Cyan", hex: "#06B6D4"),
+        AccentColorPreset(id: "amber", name: "Warm Amber", hex: "#F59E0B"),
+        AccentColorPreset(id: "rose", name: "Rose Pink", hex: "#EC4899"),
+        AccentColorPreset(id: "crimson", name: "Crimson Red", hex: "#EF4444"),
+        AccentColorPreset(id: "indigo", name: "Deep Indigo", hex: "#6366F1")
+    ]
+}
+
+@Observable
+@MainActor
+final class AegisThemeManager {
+    static let shared = AegisThemeManager()
+
+    var accentHex: String {
+        didSet {
+            UserDefaults.standard.set(accentHex, forKey: "AegisDocs.accentHex")
+        }
+    }
+
+    var accentColor: Color {
+        Color(hex: accentHex) ?? Color(red: 0.54, green: 0.42, blue: 0.98)
+    }
+
+    private init() {
+        self.accentHex = UserDefaults.standard.string(forKey: "AegisDocs.accentHex") ?? "#8A6BFA"
+    }
+
+    func setCustomColor(_ color: Color) {
+        if let hex = color.toHexString() {
+            accentHex = hex
+        }
+    }
+}
+
+extension Color {
+    init?(hex: String) {
+        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        self.init(red: r, green: g, blue: b)
+    }
+
+    func toHexString() -> String? {
+        guard let nsColor = NSColor(self).usingColorSpace(.deviceRGB) else { return nil }
+        let r = Int((nsColor.redComponent * 255.0).rounded())
+        let g = Int((nsColor.greenComponent * 255.0).rounded())
+        let b = Int((nsColor.blueComponent * 255.0).rounded())
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+}
 
 /// Single source of truth for AegisDocs spacing, sizing, corner radii, and button styles.
 enum AegisDS {
-    // Brand
-    static let accent = Color(red: 0.54, green: 0.42, blue: 0.98)
-    static let accentDark = Color(red: 0.42, green: 0.34, blue: 0.92)
+    // Dynamic Brand Accent (live-updated from Settings!)
+    @MainActor static var accent: Color { AegisThemeManager.shared.accentColor }
+    @MainActor static var accentDark: Color { AegisThemeManager.shared.accentColor.opacity(0.84) }
 
     // Unified Geometry
     static let buttonHeight: CGFloat = 34
@@ -68,10 +134,11 @@ struct AegisFilterPillButton: View {
     var dotColor: Color? = nil
     var count: Int? = nil
     let isSelected: Bool
-    var tint: Color = AegisDS.accent
+    var tint: Color? = nil
     let action: () -> Void
 
     var body: some View {
+        let resolvedTint = tint ?? AegisThemeManager.shared.accentColor
         Button(action: action) {
             HStack(spacing: 6) {
                 if let dotColor {
@@ -92,7 +159,7 @@ struct AegisFilterPillButton: View {
             .frame(height: AegisDS.buttonHeight)
             .background(
                 RoundedRectangle(cornerRadius: AegisDS.controlRadius)
-                    .fill(isSelected ? tint : AegisDS.subtleFill)
+                    .fill(isSelected ? resolvedTint : AegisDS.subtleFill)
             )
             .foregroundStyle(isSelected ? .white : .primary)
             .contentShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
@@ -155,11 +222,12 @@ struct AegisZoomControl: View {
 // MARK: - Unified Button Styles (Exact 34pt Height Everywhere)
 
 struct AegisPrimaryButtonStyle: ButtonStyle {
-    var tint: Color = AegisDS.accent
+    var tint: Color? = nil
     var fullWidth: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let resolvedTint = tint ?? AegisThemeManager.shared.accentColor
+        return configuration.label
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 14)
@@ -167,7 +235,7 @@ struct AegisPrimaryButtonStyle: ButtonStyle {
             .frame(height: AegisDS.buttonHeight)
             .background(
                 RoundedRectangle(cornerRadius: AegisDS.controlRadius)
-                    .fill(tint.opacity(configuration.isPressed ? 0.82 : 1.0))
+                    .fill(resolvedTint.opacity(configuration.isPressed ? 0.82 : 1.0))
             )
             .contentShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
     }

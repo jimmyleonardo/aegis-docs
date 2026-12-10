@@ -15,6 +15,7 @@ struct MCPDocItem: Codable {
     var notesMarkdown: String
     var tags: [String]
     var folderName: String?
+    var docStatus: String?
     var isFavorite: Bool
     var hasOfflineArchive: Bool
     var createdAt: Date
@@ -1036,6 +1037,7 @@ final class AegisDocsMCPServer {
                         "language": ["type": "string"],
                         "category": ["type": "string"],
                         "folderName": ["type": "string"],
+                        "docStatus": ["type": "string", "enum": ["Draft", "Active", "In Review", "Done"]],
                         "tags": ["type": "array", "items": ["type": "string"]]
                     ],
                     "required": ["doc"]
@@ -1668,6 +1670,9 @@ final class AegisDocsMCPServer {
             if let v = args["folderName"] as? String {
                 docs[targetIdx].folderName = v.isEmpty ? nil : v
                 storage.ensureFolderExists(v)
+            }
+            if let v = args["docStatus"] as? String {
+                docs[targetIdx].docStatus = v.isEmpty ? nil : v
             }
             if let v = args["tags"] as? [String] { docs[targetIdx].tags = v }
             docs[targetIdx].updatedAt = Date()

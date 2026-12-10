@@ -41,7 +41,7 @@ struct MainWorkspaceView: View {
     @State private var isSidebarVisible: Bool = true
     @State private var isInspectorVisible: Bool = false
 
-    private let accentViolet = Color(red: 0.54, green: 0.42, blue: 0.98)
+    private var accentViolet: Color { AegisThemeManager.shared.accentColor }
 
     private var hasActiveDocumentOpen: Bool {
         guard let tab = store.activeTab else { return false }
@@ -122,6 +122,37 @@ struct MainWorkspaceView: View {
 
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 8) {
+                    if selectedSpace == .library && hasActiveDocumentOpen {
+                        Menu {
+                            if store.secondaryTab != nil {
+                                Button(role: .destructive) {
+                                    store.closeSplitView()
+                                } label: {
+                                    Label("Close Split View", systemImage: "xmark.rectangle")
+                                }
+                                Divider()
+                            }
+                            ForEach(store.items.prefix(20)) { doc in
+                                Button {
+                                    store.openInSplitView(doc)
+                                } label: {
+                                    Label(doc.title, systemImage: outlineIcon(for: doc.kind))
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "rectangle.split.2x1")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text(store.secondaryTab != nil ? "Split On" : "Split")
+                                    .font(.system(size: 12.5, weight: .medium))
+                            }
+                            .foregroundStyle(store.secondaryTab != nil ? accentViolet : .primary)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Open a second note Side-by-Side")
+                    }
+
                     if selectedSpace == .library && activeTabSupportsConnections {
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) {
@@ -136,7 +167,7 @@ struct MainWorkspaceView: View {
                             }
                             .foregroundStyle(isInspectorVisible ? accentViolet : .primary)
                         }
-                        .help("Show Backlinks, Local Graph & AI Updates (⌘⌥\\)")
+                        .help("Show Backlinks, Outline, Local Graph & AI Updates (⌘⌥\\)")
                     }
                 }
             }
@@ -161,6 +192,7 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $store.isPresentingNewCourseSheet) { NewLearningPathSheet() }
         .sheet(isPresented: $store.isShowingDocsetCatalog) { DocsetCatalogSheet() }
         .sheet(isPresented: $store.isShowingQuickSearch) { QuickSearchSheet() }
+        .sheet(isPresented: $store.isShowingThemeSettings) { ThemeSettingsSheet() }
         .sheet(isPresented: $store.updater.isShowingUpdateSheet) { AppUpdateSheet() }
         .sheet(isPresented: $store.isPresentingNewItemSheet) {
             ItemEditorSheet(
@@ -202,6 +234,10 @@ struct MainWorkspaceView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .aegisDocsOpenGraph)) { _ in
             selectedSpace = .graph
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aegisDocsOpenDailyNote)) { _ in
+            selectedSpace = .library
+            store.openOrCreateDailyNote()
         }
         .onReceive(NotificationCenter.default.publisher(for: .aegisDocsOpenHelp)) { _ in
             store.isShowingHelp = true
@@ -270,7 +306,7 @@ struct MainWorkspaceView: View {
                 .frame(height: 36)
                 .background(
                     LinearGradient(
-                        colors: [accentViolet, Color(red: 0.42, green: 0.34, blue: 0.92)],
+                        colors: [accentViolet, accentViolet.opacity(0.84)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -565,6 +601,15 @@ struct MainWorkspaceView: View {
                 .help("Panduan & Penjelasan Fitur (⌘?)")
 
                 Menu {
+                    Section("Quick Capture") {
+                        Button {
+                            selectedSpace = .library
+                            store.openOrCreateDailyNote()
+                        } label: {
+                            Label("Today's Daily Note (⌘D)", systemImage: "calendar")
+                        }
+                    }
+
                     Section("Smart Templates") {
                         ForEach(DocTemplate.all) { tpl in
                             Button {
@@ -631,7 +676,12 @@ struct MainWorkspaceView: View {
                         }
                     }
 
-                    Section("Theme") {
+                    Section("Appearance") {
+                        Button {
+                            store.isShowingThemeSettings = true
+                        } label: {
+                            Label("Theme & Button Colors...", systemImage: "paintbrush.pointed")
+                        }
                         ForEach(AppThemeMode.allCases) { mode in
                             Button {
                                 store.setThemeMode(mode)
@@ -732,7 +782,40 @@ struct MainWorkspaceView: View {
                         minimalTabStrip
                         Divider().opacity(0.45)
                     }
-                    tabContent(for: tab)
+                    if let secondTab = store.secondaryTab {
+                        HSplitView {
+                            tabContent(for: tab)
+                                .frame(minWidth: 340, maxWidth: .infinity)
+
+                            VStack(spacing: 0) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: secondTab.tabKind.systemImage)
+                                        .font(.caption)
+                                        .foregroundStyle(accentViolet)
+                                    Text(secondTab.title)
+                                        .font(.callout.weight(.semibold))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Button {
+                                        store.closeSplitView()
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.caption.bold())
+                                    }
+                                    .buttonStyle(AegisIconButtonStyle())
+                                    .help("Close Split Pane")
+                                }
+                                .padding(.horizontal, 16)
+                                .frame(height: 44)
+                                .background(.bar)
+                                Divider().opacity(0.5)
+                                tabContent(for: secondTab)
+                            }
+                            .frame(minWidth: 340, maxWidth: .infinity)
+                        }
+                    } else {
+                        tabContent(for: tab)
+                    }
                 }
             } else {
                 friendlyLibraryHomeView
@@ -1053,6 +1136,15 @@ struct MainWorkspaceView: View {
                         .foregroundStyle(.secondary)
                         .clipShape(Capsule())
                     }
+                    if let st = item.docStatus {
+                        Text(st.rawValue)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(st.color.opacity(0.15))
+                            .foregroundStyle(st.color)
+                            .clipShape(Capsule())
+                    }
                     Spacer()
                     if item.isFavorite {
                         Image(systemName: "star.fill")
@@ -1094,6 +1186,12 @@ struct MainWorkspaceView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            Button {
+                selectedSpace = .library
+                store.openInSplitView(item)
+            } label: {
+                Label("Open Side-by-Side (Split View)", systemImage: "rectangle.split.2x1")
+            }
             Menu("Move to Folder") {
                 Button {
                     store.moveItem(item, toFolder: nil)

@@ -24,15 +24,17 @@ final class DocStore {
     var selectedFilter: SidebarFilter = .all
     var searchQuery: String = ""
 
-    // Multi-tab workspace
+    // Multi-tab workspace + Side-by-Side Split View
     var openTabs: [WorkspaceTab] = []
     var activeTabID: UUID?
+    var secondaryTab: WorkspaceTab? = nil
     var requestedLessonIDByPath: [UUID: UUID] = [:]
 
     // UI transient state
     var isShowingQuickSearch: Bool = false
     var isShowingDocsetCatalog: Bool = false
     var isShowingMCPSetup: Bool = false
+    var isShowingThemeSettings: Bool = false
     var isShowingHelp: Bool = false
     var isPresentingNewCourseSheet: Bool = false
     var editingItem: DocItem?
@@ -720,6 +722,80 @@ final class DocStore {
             tags: template.tags,
             folderName: folderName
         )
+    }
+
+    // MARK: - Daily Notes (⌘D — Obsidian Style)
+
+    func openOrCreateDailyNote() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let todayTitle = formatter.string(from: Date())
+
+        if let existing = items.first(where: { $0.title == todayTitle }) {
+            openInTab(existing)
+            showToast("Opened Daily Note \(todayTitle)")
+            return
+        }
+
+        let displayFormatter = DateFormatter()
+        displayFormatter.dateStyle = .full
+        let readableDate = displayFormatter.string(from: Date())
+
+        let template = """
+        > [!NOTE] \(readableDate)
+
+        ## Today's Focus
+        - [ ] Primary task 1
+        - [ ] Primary task 2
+
+        ## Scratchpad & Findings
+        Write quick thoughts, debugging notes, or link specs using [[WikiLinks]].
+
+        ## Done & Lessons Learned
+        - 
+
+        #daily
+        """
+
+        createFolder(named: "Daily Notes")
+        createInstantMarkdownNote(
+            title: todayTitle,
+            initialMarkdown: template,
+            tags: ["daily"],
+            folderName: "Daily Notes"
+        )
+    }
+
+    // MARK: - Side-by-Side Split View (2 Docs Open Together)
+
+    func openInSplitView(_ item: DocItem) {
+        secondaryTab = WorkspaceTab(item: item)
+        showToast("Opened \"\(item.title)\" in Split View")
+    }
+
+    func openLocalFileInSplitView(_ file: LocalDocFile) {
+        secondaryTab = WorkspaceTab(localFile: file)
+        showToast("Opened \(URL(fileURLWithPath: file.filePath).lastPathComponent) in Split View")
+    }
+
+    func closeSplitView() {
+        secondaryTab = nil
+    }
+
+    /// Returns the Markdown content of the currently active document for the Outline (TOC) inspector.
+    var activeDocumentMarkdown: String? {
+        guard let tab = activeTab else { return nil }
+        if let itemID = tab.itemID, let doc = item(for: itemID) {
+            return doc.notesMarkdown
+        }
+        if let pathID = tab.learningPathID, let path = learningPath(for: pathID) {
+            return path.lessons.map { "## Step \($0.order): \($0.title)\n\($0.contentMarkdown)" }.joined(separator: "\n\n")
+        }
+        if let filePath = tab.localFilePath,
+           let content = try? String(contentsOfFile: filePath, encoding: .utf8) {
+            return content
+        }
+        return nil
     }
 
     func delete(_ item: DocItem) {

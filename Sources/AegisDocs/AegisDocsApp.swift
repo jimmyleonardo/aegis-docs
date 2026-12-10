@@ -73,6 +73,11 @@ struct AegisDocsApp: App {
             }
 
             CommandMenu("Navigate") {
+                Button("Today's Daily Note") {
+                    NotificationCenter.default.post(name: .aegisDocsOpenDailyNote, object: nil)
+                }
+                .keyboardShortcut("d", modifiers: .command)
+
                 Button("Open Knowledge Graph") {
                     NotificationCenter.default.post(name: .aegisDocsOpenGraph, object: nil)
                 }

@@ -36,6 +36,12 @@ struct QuickSearchSheet: View {
             ("act-new-note", "New Markdown Note", "Create a blank .md note instantly", "square.and.pencil", "⌘N", {
                 store.createInstantMarkdownNote()
             }),
+            ("act-daily", "Today's Daily Note", "Open or create today's daily log note", "calendar", "⌘D", {
+                store.openOrCreateDailyNote()
+            }),
+            ("act-colors", "Appearance & Button Colors...", "Customize Light/Dark mode and accent color", "paintbrush.pointed", "Settings", {
+                store.isShowingThemeSettings = true
+            }),
             ("act-new-snippet", "New Code Snippet", "Create a runnable code snippet", "chevron.left.forwardslash.chevron.right", "Action", {
                 store.newItemPresetKind = .snippet
                 store.newItemPresetURL = nil

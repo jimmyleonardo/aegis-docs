@@ -26,6 +26,7 @@ struct MarkdownNoteEditorView: View {
     @State private var draftMarkdown: String = ""
     @State private var draftCategory: DocCategory = .other
     @State private var draftFolder: String? = nil
+    @State private var draftStatus: DocPageStatus? = nil
     @State private var draftTags: [String] = []
     @State private var newTagText: String = ""
     @State private var mode: MarkdownEditorMode = .edit
@@ -285,6 +286,39 @@ struct MarkdownNoteEditorView: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
 
+                // Notion-style Page Status Property
+                Menu {
+                    Button {
+                        draftStatus = nil
+                        scheduleAutoSave()
+                    } label: {
+                        Label(draftStatus == nil ? "No Status ✓" : "No Status", systemImage: "circle.dashed")
+                    }
+                    Divider()
+                    ForEach(DocPageStatus.allCases) { st in
+                        Button {
+                            draftStatus = st
+                            scheduleAutoSave()
+                        } label: {
+                            Label(draftStatus == st ? "\(st.rawValue) ✓" : st.rawValue, systemImage: st.icon)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: draftStatus?.icon ?? "circle.dashed")
+                            .font(.caption2)
+                        Text(draftStatus?.rawValue ?? "Status")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background((draftStatus?.color ?? .secondary).opacity(0.14))
+                    .foregroundStyle(draftStatus?.color ?? .secondary)
+                    .clipShape(Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
                 // Inline Tags
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -512,15 +546,38 @@ struct MarkdownNoteEditorView: View {
 
     private var markdownPreviewPane: some View {
         ScrollView {
-            ObsidianMarkdownRenderer(markdown: draftMarkdown) { wikiTarget in
-                store.openOrCreateWikiLink(title: wikiTarget)
-            }
+            ObsidianMarkdownRenderer(
+                markdown: draftMarkdown,
+                onTapWikiLink: { wikiTarget in
+                    store.openOrCreateWikiLink(title: wikiTarget)
+                },
+                onToggleChecklistLine: { lineIndex in
+                    toggleChecklist(at: lineIndex)
+                }
+            )
             .frame(maxWidth: mode == .split ? .infinity : 760, alignment: .leading)
             .padding(.horizontal, 32)
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity)
         }
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private func toggleChecklist(at lineIndex: Int) {
+        var lines = draftMarkdown.components(separatedBy: "\n")
+        guard lines.indices.contains(lineIndex) else { return }
+        let line = lines[lineIndex]
+        if let range = line.range(of: "- [ ] ") {
+            lines[lineIndex] = line.replacingCharacters(in: range, with: "- [x] ")
+        } else if let range = line.range(of: "- [x] ") {
+            lines[lineIndex] = line.replacingCharacters(in: range, with: "- [ ] ")
+        } else if let range = line.range(of: "- [X] ") {
+            lines[lineIndex] = line.replacingCharacters(in: range, with: "- [ ] ")
+        } else {
+            return
+        }
+        draftMarkdown = lines.joined(separator: "\n")
+        scheduleAutoSave()
     }
 
     // MARK: - [[WikiLink]] Quick Picker Popover
@@ -583,6 +640,7 @@ struct MarkdownNoteEditorView: View {
         draftMarkdown = doc.notesMarkdown
         draftCategory = doc.category
         draftFolder = doc.folderName
+        draftStatus = doc.docStatus
         draftTags = doc.tags
         isDirty = false
     }
@@ -624,6 +682,7 @@ struct MarkdownNoteEditorView: View {
         updated.notesMarkdown = draftMarkdown
         updated.category = draftCategory
         updated.folderName = draftFolder
+        updated.docStatus = draftStatus
         updated.tags = draftTags
         store.update(updated)
         store.graphRevision += 1
@@ -653,12 +712,40 @@ struct MarkdownNoteEditorView: View {
 struct ObsidianMarkdownRenderer: View {
     let markdown: String
     let onTapWikiLink: (String) -> Void
+    var onToggleChecklistLine: ((Int) -> Void)? = nil
+
+    private enum CalloutKind: String {
+        case note = "NOTE"
+        case tip = "TIP"
+        case warning = "WARNING"
+        case caution = "CAUTION"
+
+        var color: Color {
+            switch self {
+            case .note: return .blue
+            case .tip: return .green
+            case .warning: return .orange
+            case .caution: return .red
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .note: return "info.circle.fill"
+            case .tip: return "lightbulb.fill"
+            case .warning: return "exclamationmark.triangle.fill"
+            case .caution: return "flame.fill"
+            }
+        }
+    }
 
     private enum Block: Identifiable {
         case heading(id: Int, level: Int, text: String)
         case codeBlock(id: Int, language: String, code: String)
+        case callout(id: Int, kind: CalloutKind, text: String)
+        case table(id: Int, headers: [String], rows: [[String]])
         case quote(id: Int, text: String)
-        case checklist(id: Int, checked: Bool, text: String)
+        case checklist(id: Int, lineIndex: Int, checked: Bool, text: String)
         case bullet(id: Int, text: String)
         case divider(id: Int)
         case paragraph(id: Int, text: String)
@@ -667,8 +754,10 @@ struct ObsidianMarkdownRenderer: View {
             switch self {
             case .heading(let id, _, _),
                  .codeBlock(let id, _, _),
+                 .callout(let id, _, _),
+                 .table(let id, _, _),
                  .quote(let id, _),
-                 .checklist(let id, _, _),
+                 .checklist(let id, _, _, _),
                  .bullet(let id, _),
                  .divider(let id),
                  .paragraph(let id, _):
@@ -720,21 +809,78 @@ struct ObsidianMarkdownRenderer: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.18), lineWidth: 1))
 
+        case .callout(_, let kind, let text):
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: kind.icon)
+                    .font(.callout)
+                    .foregroundStyle(kind.color)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(kind.rawValue)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(kind.color)
+                    lineWithWikiLinks(text)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(kind.color.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(kind.color.opacity(0.28), lineWidth: 1))
+
+        case .table(_, let headers, let rows):
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
+                        Text(inlineAttributed(h))
+                            .font(.caption.weight(.bold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                    }
+                }
+                .background(AegisDS.subtleFill)
+
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    Divider().opacity(0.45)
+                    HStack(spacing: 0) {
+                        ForEach(Array(headers.indices), id: \.self) { colIdx in
+                            let cell = colIdx < row.count ? row[colIdx] : ""
+                            Text(inlineAttributed(cell))
+                                .font(.callout)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                        }
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(AegisDS.cardBorder, lineWidth: 1))
+
         case .quote(_, let text):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(Color(red: 0.56, green: 0.44, blue: 1.0))
+                    .fill(AegisDS.accent)
                     .frame(width: 3)
                 lineWithWikiLinks(text)
                     .foregroundStyle(.secondary)
             }
             .padding(.vertical, 2)
 
-        case .checklist(_, let checked, let text):
+        case .checklist(_, let lineIndex, let checked, let text):
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(checked ? Color.green : Color.secondary)
-                    .padding(.top, 2)
+                Button {
+                    onToggleChecklistLine?(lineIndex)
+                } label: {
+                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 15))
+                        .foregroundStyle(checked ? Color.green : Color.secondary)
+                        .padding(.top, 1)
+                }
+                .buttonStyle(.plain)
+                .disabled(onToggleChecklistLine == nil)
+
                 lineWithWikiLinks(text)
                     .strikethrough(checked, color: .secondary)
                     .foregroundStyle(checked ? .secondary : .primary)
@@ -744,7 +890,7 @@ struct ObsidianMarkdownRenderer: View {
             HStack(alignment: .top, spacing: 8) {
                 Text("•")
                     .font(.body.bold())
-                    .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+                    .foregroundStyle(AegisDS.accent)
                 lineWithWikiLinks(text)
             }
             .padding(.leading, 4)
@@ -826,18 +972,45 @@ struct ObsidianMarkdownRenderer: View {
 
             if trimmed == "---" || trimmed == "***" {
                 blocks.append(.divider(id: blockID))
+            } else if trimmed.hasPrefix("|"), idx + 1 < lines.count,
+                      lines[idx + 1].trimmingCharacters(in: .whitespaces).hasPrefix("|"),
+                      lines[idx + 1].contains("---") {
+                let headers = parseTableCells(trimmed)
+                var rows: [[String]] = []
+                idx += 2
+                while idx < lines.count {
+                    let rowLine = lines[idx].trimmingCharacters(in: .whitespaces)
+                    guard rowLine.hasPrefix("|") else { break }
+                    rows.append(parseTableCells(rowLine))
+                    idx += 1
+                }
+                blocks.append(.table(id: blockID, headers: headers, rows: rows))
+                blockID += 1
+                continue
             } else if trimmed.hasPrefix("### ") {
                 blocks.append(.heading(id: blockID, level: 3, text: String(trimmed.dropFirst(4))))
             } else if trimmed.hasPrefix("## ") {
                 blocks.append(.heading(id: blockID, level: 2, text: String(trimmed.dropFirst(3))))
             } else if trimmed.hasPrefix("# ") {
                 blocks.append(.heading(id: blockID, level: 1, text: String(trimmed.dropFirst(2))))
+            } else if trimmed.hasPrefix("> [!NOTE]") {
+                let body = String(trimmed.dropFirst("> [!NOTE]".count)).trimmingCharacters(in: .whitespaces)
+                blocks.append(.callout(id: blockID, kind: .note, text: body))
+            } else if trimmed.hasPrefix("> [!TIP]") {
+                let body = String(trimmed.dropFirst("> [!TIP]".count)).trimmingCharacters(in: .whitespaces)
+                blocks.append(.callout(id: blockID, kind: .tip, text: body))
+            } else if trimmed.hasPrefix("> [!WARNING]") {
+                let body = String(trimmed.dropFirst("> [!WARNING]".count)).trimmingCharacters(in: .whitespaces)
+                blocks.append(.callout(id: blockID, kind: .warning, text: body))
+            } else if trimmed.hasPrefix("> [!CAUTION]") {
+                let body = String(trimmed.dropFirst("> [!CAUTION]".count)).trimmingCharacters(in: .whitespaces)
+                blocks.append(.callout(id: blockID, kind: .caution, text: body))
             } else if trimmed.hasPrefix("> ") {
                 blocks.append(.quote(id: blockID, text: String(trimmed.dropFirst(2))))
             } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
-                blocks.append(.checklist(id: blockID, checked: true, text: String(trimmed.dropFirst(6))))
+                blocks.append(.checklist(id: blockID, lineIndex: idx, checked: true, text: String(trimmed.dropFirst(6))))
             } else if trimmed.hasPrefix("- [ ] ") {
-                blocks.append(.checklist(id: blockID, checked: false, text: String(trimmed.dropFirst(6))))
+                blocks.append(.checklist(id: blockID, lineIndex: idx, checked: false, text: String(trimmed.dropFirst(6))))
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
                 blocks.append(.bullet(id: blockID, text: String(trimmed.dropFirst(2))))
             } else {
@@ -848,5 +1021,12 @@ struct ObsidianMarkdownRenderer: View {
             idx += 1
         }
         return blocks
+    }
+
+    private func parseTableCells(_ line: String) -> [String] {
+        var s = line.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("|") { s.removeFirst() }
+        if s.hasSuffix("|") { s.removeLast() }
+        return s.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
     }
 }

@@ -123,6 +123,33 @@ enum DocCategory: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum DocPageStatus: String, Codable, CaseIterable, Identifiable, Hashable {
+    case draft = "Draft"
+    case active = "Active"
+    case review = "In Review"
+    case done = "Done"
+
+    var id: String { rawValue }
+
+    var color: Color {
+        switch self {
+        case .draft: return .secondary
+        case .active: return .blue
+        case .review: return .orange
+        case .done: return .green
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .draft: return "pencil.circle"
+        case .active: return "bolt.circle"
+        case .review: return "eye.circle"
+        case .done: return "checkmark.circle"
+        }
+    }
+}
+
 struct DocItem: Identifiable, Codable, Hashable {
     var id: UUID
     var title: String
@@ -135,6 +162,7 @@ struct DocItem: Identifiable, Codable, Hashable {
     var notesMarkdown: String
     var tags: [String]
     var folderName: String?
+    var docStatus: DocPageStatus?
     var isFavorite: Bool
     var hasOfflineArchive: Bool
     var createdAt: Date
@@ -152,6 +180,7 @@ struct DocItem: Identifiable, Codable, Hashable {
         notesMarkdown: String = "",
         tags: [String] = [],
         folderName: String? = nil,
+        docStatus: DocPageStatus? = nil,
         isFavorite: Bool = false,
         hasOfflineArchive: Bool = false,
         createdAt: Date = Date(),
@@ -168,6 +197,7 @@ struct DocItem: Identifiable, Codable, Hashable {
         self.notesMarkdown = notesMarkdown
         self.tags = tags
         self.folderName = folderName
+        self.docStatus = docStatus
         self.isFavorite = isFavorite
         self.hasOfflineArchive = hasOfflineArchive
         self.createdAt = createdAt

@@ -7,6 +7,7 @@ struct ObsidianInspectorView: View {
 
     enum InspectorTab: String, CaseIterable, Identifiable {
         case links = "Links"
+        case outline = "Outline"
         case clusters = "Clusters"
         case mcp = "MCP Bus"
 
@@ -15,7 +16,8 @@ struct ObsidianInspectorView: View {
         var icon: String {
             switch self {
             case .links: return "link"
-            case .clusters: return "circle.hexagongrid.fill"
+            case .outline: return "list.bullet.indent"
+            case .clusters: return "circle.hexagongrid"
             case .mcp: return "antenna.radiowaves.left.and.right"
             }
         }
@@ -31,15 +33,16 @@ struct ObsidianInspectorView: View {
             HStack(spacing: 4) {
                 ForEach(InspectorTab.allCases) { tab in
                     let isSelected = selectedTab == tab
-                    let violet = Color(red: 0.56, green: 0.44, blue: 1.0)
+                    let violet = AegisDS.accent
                     Button {
                         selectedTab = tab
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Image(systemName: tab.icon)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                             Text(tab.rawValue)
-                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
@@ -61,6 +64,8 @@ struct ObsidianInspectorView: View {
                     switch selectedTab {
                     case .links:
                         linksInspectorContent(snapshot: snapshot, activeNode: activeNode)
+                    case .outline:
+                        outlineInspectorContent
                     case .clusters:
                         clustersInspectorContent(snapshot: snapshot)
                     case .mcp:
@@ -249,7 +254,70 @@ struct ObsidianInspectorView: View {
         }
     }
 
-    // MARK: - Tab 2: Knowledge Clusters Explorer
+    // MARK: - Tab 2: Document Outline (Table of Contents)
+
+    private struct OutlineHeading: Identifiable {
+        let id: Int
+        let level: Int
+        let title: String
+    }
+
+    private func parseOutlineHeadings(from markdown: String) -> [OutlineHeading] {
+        var headings: [OutlineHeading] = []
+        var inCodeBlock = false
+        for (idx, line) in markdown.components(separatedBy: "\n").enumerated() {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("```") {
+                inCodeBlock.toggle()
+                continue
+            }
+            guard !inCodeBlock else { continue }
+            if t.hasPrefix("### ") {
+                headings.append(OutlineHeading(id: idx, level: 3, title: String(t.dropFirst(4))))
+            } else if t.hasPrefix("## ") {
+                headings.append(OutlineHeading(id: idx, level: 2, title: String(t.dropFirst(3))))
+            } else if t.hasPrefix("# ") {
+                headings.append(OutlineHeading(id: idx, level: 1, title: String(t.dropFirst(2))))
+            }
+        }
+        return headings
+    }
+
+    @ViewBuilder
+    private var outlineInspectorContent: some View {
+        let md = store.activeDocumentMarkdown ?? ""
+        let headings = parseOutlineHeadings(from: md)
+
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Document Outline", count: headings.count) { EmptyView() }
+
+            if headings.isEmpty {
+                emptyInlineHint("No headings found. Add #, ##, or ### in your Markdown to build an automatic Table of Contents.")
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(headings) { h in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(h.level == 1 ? AegisDS.accent : (h.level == 2 ? AegisDS.accent.opacity(0.6) : Color.secondary.opacity(0.5)))
+                                .frame(width: h.level == 1 ? 6 : 5, height: h.level == 1 ? 6 : 5)
+                            Text(h.title)
+                                .font(.system(size: h.level == 1 ? 13 : (h.level == 2 ? 12.5 : 12), weight: h.level == 1 ? .semibold : .regular))
+                                .foregroundStyle(h.level == 3 ? .secondary : .primary)
+                                .lineLimit(2)
+                        }
+                        .padding(.leading, CGFloat((h.level - 1) * 14))
+                        .padding(.vertical, 3)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AegisDS.cardFill)
+                .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+            }
+        }
+    }
+
+    // MARK: - Tab 3: Knowledge Clusters Explorer
 
     private func clustersInspectorContent(snapshot: GraphSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
