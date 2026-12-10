@@ -3,6 +3,7 @@ set -euo pipefail
 
 APP_NAME="AegisDocs"
 BUNDLE_ID="com.jimmyleonardo.AegisDocs"
+APP_VERSION="${APP_VERSION:-2.0.0}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
@@ -53,9 +54,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleIdentifier</key>
     <string>$BUNDLE_ID</string>
     <key>CFBundleVersion</key>
-    <string>1.2.0</string>
+    <string>$APP_VERSION</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>$APP_VERSION</string>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 Jimmy Leonardo. All rights reserved.</string>
     <key>CFBundleExecutable</key>

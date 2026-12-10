@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 // MARK: - Shared Data Models (Schema-identical to AegisDocs.app)
 
@@ -13,10 +14,22 @@ struct MCPDocItem: Codable {
     var language: String
     var notesMarkdown: String
     var tags: [String]
+    var folderName: String?
     var isFavorite: Bool
     var hasOfflineArchive: Bool
     var createdAt: Date
     var updatedAt: Date
+}
+
+struct MCPDocVersionSnapshot: Codable {
+    var id: UUID
+    var docID: UUID
+    var title: String
+    var notesMarkdown: String
+    var code: String
+    var tags: [String]
+    var source: String
+    var savedAt: Date
 }
 
 struct MCPQuizQuestion: Codable {
@@ -159,6 +172,8 @@ final class MCPStorage {
     var foldersURL: URL { dirURL.appendingPathComponent("local_folders.json") }
     var graphURL: URL { dirURL.appendingPathComponent("knowledge_graph.json") }
     var blueprintsURL: URL { dirURL.appendingPathComponent("blueprints.json") }
+    var customFoldersURL: URL { dirURL.appendingPathComponent("custom_folders.json") }
+    var versionHistoryURL: URL { dirURL.appendingPathComponent("version_history.json") }
     var offlineDirURL: URL { dirURL.appendingPathComponent("offline_archives", isDirectory: true) }
 
     init() {
@@ -232,16 +247,107 @@ final class MCPStorage {
         try data.write(to: blueprintsURL, options: .atomic)
     }
 
+    func loadCustomFolders() -> [String] {
+        guard let data = try? Data(contentsOf: customFoldersURL),
+              let folders = try? decoder.decode([String].self, from: data) else {
+            return []
+        }
+        return folders
+    }
+
+    func saveCustomFolders(_ folders: [String]) {
+        if let data = try? encoder.encode(folders) {
+            try? data.write(to: customFoldersURL, options: .atomic)
+        }
+    }
+
+    func ensureFolderExists(_ rawName: String?) {
+        guard let clean = rawName?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else { return }
+        var folders = loadCustomFolders()
+        if !folders.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
+            folders.append(clean)
+            folders.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            saveCustomFolders(folders)
+        }
+    }
+
+    func recordVersionSnapshot(for doc: MCPDocItem, source: String = "MCP") {
+        var history: [UUID: [MCPDocVersionSnapshot]] = [:]
+        if let data = try? Data(contentsOf: versionHistoryURL),
+           let decoded = try? decoder.decode([UUID: [MCPDocVersionSnapshot]].self, from: data) {
+            history = decoded
+        }
+        let snap = MCPDocVersionSnapshot(
+            id: UUID(),
+            docID: doc.id,
+            title: doc.title,
+            notesMarkdown: doc.notesMarkdown,
+            code: doc.code,
+            tags: doc.tags,
+            source: source,
+            savedAt: Date()
+        )
+        var list = history[doc.id] ?? []
+        list.insert(snap, at: 0)
+        if list.count > 25 { list = Array(list.prefix(25)) }
+        history[doc.id] = list
+        if let encoded = try? encoder.encode(history) {
+            try? encoded.write(to: versionHistoryURL, options: .atomic)
+        }
+    }
+
+    static func extractInlineTags(from text: String) -> [String] {
+        guard text.contains("#") else { return [] }
+        var cleaned = text
+        if let codeRegex = try? NSRegularExpression(pattern: "(?s)```.*?```") {
+            cleaned = codeRegex.stringByReplacingMatches(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned), withTemplate: " ")
+        }
+        let pattern = #"(?:^|[\s,(])#([A-Za-z][A-Za-z0-9_\-/]{1,32})\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let matches = regex.matches(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned))
+        var tags: [String] = []
+        var seen = Set<String>()
+        for match in matches where match.numberOfRanges > 1 {
+            guard let range = Range(match.range(at: 1), in: cleaned) else { continue }
+            let raw = String(cleaned[range]).lowercased()
+            if raw.count == 6 && raw.allSatisfy({ $0.isHexDigit }) { continue }
+            if !seen.contains(raw) {
+                seen.insert(raw)
+                tags.append(raw)
+            }
+        }
+        return tags
+    }
+
+    static func extractWikiLinks(from text: String) -> [String] {
+        guard text.contains("[[") else { return [] }
+        let pattern = #"\[\[([^\[\]]+)\]\]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        var out: [String] = []
+        for m in matches where m.numberOfRanges > 1 {
+            guard let r = Range(m.range(at: 1), in: text) else { continue }
+            let clean = String(text[r])
+                .components(separatedBy: "|").first?
+                .components(separatedBy: "#").first?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !clean.isEmpty { out.append(clean) }
+        }
+        return out
+    }
+
     func allGraphNodes() -> [MCPGraphNodeSummary] {
         var nodes: [MCPGraphNodeSummary] = []
         for d in loadDocs() {
             let body = [d.subtitle, d.notesMarkdown, d.code].filter { !$0.isEmpty }.joined(separator: "\n")
+            let mergedTags = Array(Set(d.tags.map { $0.lowercased() } + Self.extractInlineTags(from: d.notesMarkdown))).sorted()
+            let groupCat = (d.folderName?.isEmpty == false) ? d.folderName! : d.category
             nodes.append(MCPGraphNodeSummary(
                 id: "doc:\(d.id.uuidString)",
                 title: d.title,
                 kind: d.kind,
-                category: d.category,
-                tags: d.tags,
+                category: groupCat,
+                tags: mergedTags,
                 snippetText: String(body.prefix(1200))
             ))
         }
@@ -259,12 +365,13 @@ final class MCPStorage {
         }
         for f in enumerateLocalFiles(limitPerFolder: 120) {
             let content = (try? String(contentsOfFile: f.fullPath, encoding: .utf8)) ?? ""
+            let mergedLocalTags = Array(Set([f.folder.name.lowercased()] + Self.extractInlineTags(from: content))).sorted()
             nodes.append(MCPGraphNodeSummary(
                 id: "local:\(f.fullPath)",
                 title: URL(fileURLWithPath: f.fullPath).lastPathComponent,
                 kind: "localFile",
                 category: f.folder.name,
-                tags: [f.folder.name.lowercased()],
+                tags: mergedLocalTags,
                 snippetText: String(content.prefix(1000))
             ))
         }
@@ -396,6 +503,67 @@ enum HTMLCleaner {
     }
 }
 
+// MARK: - Offline Semantic Similarity Engine (Apple NaturalLanguage)
+
+enum MCPSemanticEngine {
+    nonisolated(unsafe) private static let embedding: NLEmbedding? = NLEmbedding.wordEmbedding(for: .english)
+
+    static func similarity(_ a: String, _ b: String) -> Double {
+        let tokA = tokenize(a)
+        let tokB = tokenize(b)
+        guard !tokA.isEmpty, !tokB.isEmpty else { return 0 }
+        let lex = tokenCosine(tokA, tokB)
+        if let vA = avgVec(tokA), let vB = avgVec(tokB) {
+            let neu = max(0, vecCosine(vA, vB))
+            if neu > 0 { return min(1.0, lex * 0.45 + neu * 0.55) }
+        }
+        return lex
+    }
+
+    private static func tokenize(_ s: String) -> [String] {
+        s.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 }
+    }
+
+    private static func tokenCosine(_ a: [String], _ b: [String]) -> Double {
+        var fA: [String: Double] = [:], fB: [String: Double] = [:]
+        for t in a { fA[t, default: 0] += 1 }
+        for t in b { fB[t, default: 0] += 1 }
+        var dot = 0.0
+        for (k, v) in fA { if let w = fB[k] { dot += v * w } }
+        guard dot > 0 else { return 0 }
+        let nA = sqrt(fA.values.reduce(0) { $0 + $1 * $1 })
+        let nB = sqrt(fB.values.reduce(0) { $0 + $1 * $1 })
+        return (nA > 0 && nB > 0) ? dot / (nA * nB) : 0
+    }
+
+    private static func avgVec(_ tokens: [String]) -> [Double]? {
+        guard let emb = embedding else { return nil }
+        var sum: [Double]?
+        var count = 0.0
+        for t in Array(Set(tokens)).prefix(24) {
+            guard let v = emb.vector(for: t) else { continue }
+            if sum == nil { sum = v }
+            else if sum!.count == v.count {
+                for i in 0..<v.count { sum![i] += v[i] }
+            }
+            count += 1
+        }
+        guard var res = sum, count > 0 else { return nil }
+        for i in 0..<res.count { res[i] /= count }
+        return res
+    }
+
+    private static func vecCosine(_ a: [Double], _ b: [Double]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return 0 }
+        var dot = 0.0, mA = 0.0, mB = 0.0
+        for i in 0..<a.count { dot += a[i] * b[i]; mA += a[i] * a[i]; mB += b[i] * b[i] }
+        let denom = sqrt(mA) * sqrt(mB)
+        return denom > 0 ? dot / denom : 0
+    }
+}
+
 // MARK: - MCP JSON-RPC Server (stdio)
 
 final class AegisDocsMCPServer {
@@ -444,8 +612,12 @@ final class AegisDocsMCPServer {
         case "initialize":
             sendResult(id: id, result: [
                 "protocolVersion": "2024-11-05",
-                "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": "aegisdocs-mcp", "version": "1.2.0"]
+                "capabilities": [
+                    "tools": [String: Any](),
+                    "resources": [String: Any](),
+                    "prompts": [String: Any]()
+                ],
+                "serverInfo": ["name": "aegisdocs-mcp", "version": "2.0.0"]
             ])
         case "notifications/initialized":
             break
@@ -461,10 +633,185 @@ final class AegisDocsMCPServer {
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
             sendResult(id: id, result: executeTool(name: name, args: args))
+        case "resources/list":
+            sendResult(id: id, result: ["resources": listResources()])
+        case "resources/read":
+            guard let params = req["params"] as? [String: Any],
+                  let uri = params["uri"] as? String else {
+                sendError(id: id, code: -32602, message: "Missing resource uri")
+                return
+            }
+            if let content = readResource(uri: uri) {
+                sendResult(id: id, result: ["contents": [content]])
+            } else {
+                sendError(id: id, code: -32002, message: "Resource not found: \(uri)")
+            }
+        case "prompts/list":
+            sendResult(id: id, result: ["prompts": listPrompts()])
+        case "prompts/get":
+            guard let params = req["params"] as? [String: Any],
+                  let name = params["name"] as? String else {
+                sendError(id: id, code: -32602, message: "Missing prompt name")
+                return
+            }
+            let args = params["arguments"] as? [String: Any] ?? [:]
+            if let prompt = getPrompt(name: name, args: args) {
+                sendResult(id: id, result: prompt)
+            } else {
+                sendError(id: id, code: -32602, message: "Prompt not found: \(name)")
+            }
         default:
             if id != nil {
                 sendError(id: id, code: -32601, message: "Method not found: \(method)")
             }
+        }
+    }
+
+    // MARK: - MCP Resources (Attachable Context)
+
+    private func listResources() -> [[String: Any]] {
+        var resources: [[String: Any]] = [
+            [
+                "uri": "aegisdocs://clusters",
+                "name": "Knowledge Clusters Overview",
+                "description": "All auto-clustered topics, hubs, and linked document counts",
+                "mimeType": "text/markdown"
+            ],
+            [
+                "uri": "aegisdocs://blueprints",
+                "name": "Project Blueprints Index",
+                "description": "All active Project Blueprints, goals, and build checklists",
+                "mimeType": "text/markdown"
+            ],
+            [
+                "uri": "aegisdocs://recent",
+                "name": "Recent Notes & Findings",
+                "description": "15 most recently updated notes, snippets, and MCP findings",
+                "mimeType": "text/markdown"
+            ]
+        ]
+
+        for bp in storage.loadBlueprints().prefix(20) {
+            resources.append([
+                "uri": "aegisdocs://blueprint/\(bp.id.uuidString)",
+                "name": "Blueprint: \(bp.title)",
+                "description": "\(bp.status) • \(bp.linkedNodeIDs.count) linked support docs",
+                "mimeType": "text/markdown"
+            ])
+        }
+
+        for doc in storage.loadDocs().sorted(by: { $0.updatedAt > $1.updatedAt }).prefix(35) {
+            resources.append([
+                "uri": "aegisdocs://doc/\(doc.id.uuidString)",
+                "name": doc.title,
+                "description": "[\(doc.kind)] \(doc.folderName ?? doc.category)",
+                "mimeType": "text/markdown"
+            ])
+        }
+        return resources
+    }
+
+    private func readResource(uri: String) -> [String: Any]? {
+        if uri == "aegisdocs://clusters" {
+            let res = executeTool(name: "get_clusters", args: [:])
+            let text = ((res["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            return ["uri": uri, "mimeType": "text/markdown", "text": text]
+        }
+        if uri == "aegisdocs://blueprints" {
+            let res = executeTool(name: "list_blueprints", args: [:])
+            let text = ((res["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            return ["uri": uri, "mimeType": "text/markdown", "text": text]
+        }
+        if uri == "aegisdocs://recent" {
+            let recent = storage.loadDocs().sorted { $0.updatedAt > $1.updatedAt }.prefix(15)
+            let lines = recent.map { d in
+                "- **\(d.title)** (`doc:\(d.id.uuidString)`) [\(d.kind) · \(d.folderName ?? d.category)]"
+            }
+            return ["uri": uri, "mimeType": "text/markdown", "text": "# Recent AegisDocs\n\n" + lines.joined(separator: "\n")]
+        }
+        if uri.hasPrefix("aegisdocs://blueprint/") {
+            let idStr = String(uri.dropFirst("aegisdocs://blueprint/".count))
+            let res = executeTool(name: "get_blueprint", args: ["blueprintId": idStr])
+            let text = ((res["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            return ["uri": uri, "mimeType": "text/markdown", "text": text]
+        }
+        if uri.hasPrefix("aegisdocs://doc/") {
+            let idStr = String(uri.dropFirst("aegisdocs://doc/".count))
+            let res = executeTool(name: "get_doc", args: ["id": idStr])
+            let text = ((res["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            return ["uri": uri, "mimeType": "text/markdown", "text": text]
+        }
+        return nil
+    }
+
+    // MARK: - MCP Prompts (Built-In Agent Playbooks)
+
+    private func listPrompts() -> [[String: Any]] {
+        [
+            [
+                "name": "build_feature",
+                "description": "Pull full GraphRAG build context & Blueprint from AegisDocs before implementing a feature",
+                "arguments": [
+                    ["name": "topic", "description": "Feature or domain topic (e.g. Auth API, Checkout)", "required": true]
+                ]
+            ],
+            [
+                "name": "cross_mcp_handoff",
+                "description": "Publish findings from another MCP (aegisceptor, aegisquery, aegisgate) into AegisDocs Knowledge Graph",
+                "arguments": [
+                    ["name": "sourceMCP", "description": "Source MCP name (e.g. aegisceptor, aegisquery, aegisgate)", "required": true],
+                    ["name": "cluster", "description": "Target cluster/topic name", "required": true]
+                ]
+            ],
+            [
+                "name": "graph_cleanup",
+                "description": "Audit orphan notes, suggest semantic links, and connect the AegisDocs Knowledge Graph",
+                "arguments": [[String: Any]]()
+            ]
+        ]
+    }
+
+    private func getPrompt(name: String, args: [String: Any]) -> [String: Any]? {
+        switch name {
+        case "build_feature":
+            let topic = (args["topic"] as? String) ?? "the requested feature"
+            let text = """
+            Before writing code for "\(topic)", use the `aegisdocs` MCP as our source of truth:
+            1. Call `get_build_context(topic: "\(topic)")` to pull core docs, 1-hop graph dependencies, code snippets, and cross-MCP findings.
+            2. Call `list_blueprints` and if a matching Blueprint exists, call `get_blueprint` to inspect the checklist and architecture decisions.
+            3. Respect any `[OUTDATED / SUPERSEDED]` warnings — follow the newer superseding document instead.
+            4. After implementing, call `record_session_learning` to save any new lessons, gotchas, or architecture updates back into AegisDocs.
+            """
+            return [
+                "description": "Build feature using AegisDocs GraphRAG context",
+                "messages": [["role": "user", "content": ["type": "text", "text": text]]]
+            ]
+        case "cross_mcp_handoff":
+            let source = (args["sourceMCP"] as? String) ?? "aegisceptor"
+            let cluster = (args["cluster"] as? String) ?? "Architecture"
+            let text = """
+            Synthesize the key findings discovered with `\(source)` and publish them into `aegisdocs` so future sessions and other MCPs can learn from them:
+            1. Call `search_knowledge` first to find related existing docs in the "\(cluster)" cluster.
+            2. Call `publish_finding(sourceMCP: "\(source)", clusterName: "\(cluster)", ...)` with clear Markdown notes, reusable code/SQL/OpenAPI excerpts, and `linkTo` existing docs.
+            3. If this finding replaces an older outdated doc, include that doc in `supersedes` so AegisDocs flags it as Needs Update.
+            """
+            return [
+                "description": "Cross-MCP knowledge handoff into AegisDocs",
+                "messages": [["role": "user", "content": ["type": "text", "text": text]]]
+            ]
+        case "graph_cleanup":
+            let text = """
+            Audit and enrich the AegisDocs Knowledge Graph:
+            1. Call `find_orphans_and_suggest_links` to discover unlinked notes and high-confidence semantic/tag matches.
+            2. Call `link_docs` for genuinely related pairs with accurate relation types (`depends_on`, `implements`, `references`, `learned_from`, `related_to`).
+            3. Call `get_clusters` and summarize the resulting knowledge clusters.
+            """
+            return [
+                "description": "Clean up and connect orphan notes in AegisDocs",
+                "messages": [["role": "user", "content": ["type": "text", "text": text]]]
+            ]
+        default:
+            return nil
         }
     }
 
@@ -669,10 +1016,48 @@ final class AegisDocsMCPServer {
                         "code": ["type": "string"],
                         "language": ["type": "string"],
                         "notesMarkdown": ["type": "string"],
-                        "tags": ["type": "array", "items": ["type": "string"]]
+                        "tags": ["type": "array", "items": ["type": "string"]],
+                        "folderName": ["type": "string", "description": "Optional folder/group name to organize this doc"]
                     ],
                     "required": ["title", "kind", "category"]
                 ]
+            ],
+            [
+                "name": "update_doc",
+                "description": "Update an existing doc, Markdown note, or snippet by ID or title. Automatically saves a Version History snapshot tagged 'MCP' before modifying so the user can restore anytime.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "doc": ["type": "string", "description": "Doc UUID, 'doc:<uuid>', or exact/partial title"],
+                        "title": ["type": "string"],
+                        "subtitle": ["type": "string"],
+                        "notesMarkdown": ["type": "string"],
+                        "code": ["type": "string"],
+                        "language": ["type": "string"],
+                        "category": ["type": "string"],
+                        "folderName": ["type": "string"],
+                        "tags": ["type": "array", "items": ["type": "string"]]
+                    ],
+                    "required": ["doc"]
+                ]
+            ],
+            [
+                "name": "append_to_doc",
+                "description": "Append Markdown text, a new section, or a lesson learned to an existing doc/note without overwriting existing content. Automatically records a Version History snapshot.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "doc": ["type": "string", "description": "Doc UUID, 'doc:<uuid>', or title"],
+                        "heading": ["type": "string", "description": "Optional Markdown heading for the appended section"],
+                        "contentMarkdown": ["type": "string", "description": "Markdown content to append (may include [[WikiLinks]] and #tags)"]
+                    ],
+                    "required": ["doc", "contentMarkdown"]
+                ]
+            ],
+            [
+                "name": "list_folders",
+                "description": "List all custom folders/groups in AegisDocs along with document counts.",
+                "inputSchema": ["type": "object", "properties": [String: Any]()]
             ],
             [
                 "name": "delete_doc_item",
@@ -754,6 +1139,7 @@ final class AegisDocsMCPServer {
                         "language": ["type": "string", "description": "Code language (default markdown)"],
                         "category": ["type": "string", "description": "Doc category (e.g. Swift, Web & TS, SQL & DB, DevOps & CLI, Other)"],
                         "tags": ["type": "array", "items": ["type": "string"]],
+                        "folderName": ["type": "string", "description": "Optional folder/group name"],
                         "linkTo": ["type": "array", "items": ["type": "string"], "description": "Optional list of existing doc titles or node IDs to link to"],
                         "supersedes": ["type": "array", "items": ["type": "string"], "description": "Optional list of older doc titles or node IDs that this finding replaces/marks as Needs Update"]
                     ],
@@ -801,6 +1187,26 @@ final class AegisDocsMCPServer {
                         "blueprintId": ["type": "string"],
                         "title": ["type": "string"]
                     ]
+                ]
+            ],
+            [
+                "name": "record_session_learning",
+                "description": "Compounding session memory: save a structured problem/root-cause/solution learning from a coding or debugging session as a Markdown note, organize it into a folder, link it to related docs in the Knowledge Graph, and optionally attach it to a Project Blueprint.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "title": ["type": "string", "description": "Concise title of what was learned or solved"],
+                        "problem": ["type": "string", "description": "What issue or requirement was encountered"],
+                        "rootCause": ["type": "string", "description": "Why it happened (optional)"],
+                        "solution": ["type": "string", "description": "How it was solved or implemented"],
+                        "code": ["type": "string", "description": "Optional key code snippet"],
+                        "language": ["type": "string", "description": "Code language (e.g. swift, typescript, sql)"],
+                        "folderName": ["type": "string", "description": "Folder/group name (e.g. Backend, Auth, iOS)"],
+                        "tags": ["type": "array", "items": ["type": "string"]],
+                        "linkTo": ["type": "array", "items": ["type": "string"], "description": "Doc titles or node IDs to link with 'learned_from'"],
+                        "blueprint": ["type": "string", "description": "Optional Blueprint ID or title to attach this learning to"]
+                    ],
+                    "required": ["title", "problem", "solution"]
                 ]
             ]
         ]
@@ -1212,6 +1618,8 @@ final class AegisDocsMCPServer {
                 return toolTextResult("Error: title, kind, and category are required.", isError: true)
             }
             let now = Date()
+            let folderName = args["folderName"] as? String
+            storage.ensureFolderExists(folderName)
             let item = MCPDocItem(
                 id: UUID(),
                 title: title,
@@ -1223,6 +1631,7 @@ final class AegisDocsMCPServer {
                 language: args["language"] as? String ?? category.lowercased(),
                 notesMarkdown: args["notesMarkdown"] as? String ?? "",
                 tags: args["tags"] as? [String] ?? [],
+                folderName: folderName,
                 isFavorite: false,
                 hasOfflineArchive: false,
                 createdAt: now,
@@ -1232,10 +1641,74 @@ final class AegisDocsMCPServer {
             docs.insert(item, at: 0)
             do {
                 try storage.saveDocs(docs)
-                return toolTextResult("Added '\(item.title)' (\(item.kind)) to AegisDocs.")
+                return toolTextResult("Added '\(item.title)' (\(item.kind), nodeID: doc:\(item.id.uuidString)) to AegisDocs.")
             } catch {
                 return toolTextResult("Failed to save doc item: \(error.localizedDescription)", isError: true)
             }
+
+        case "update_doc":
+            guard let docInput = args["doc"] as? String else {
+                return toolTextResult("Error: 'doc' (UUID, nodeID, or title) is required.", isError: true)
+            }
+            var docs = storage.loadDocs()
+            let cleanID = docInput.hasPrefix("doc:") ? String(docInput.dropFirst(4)) : docInput
+            let idx = docs.firstIndex(where: { $0.id.uuidString.caseInsensitiveCompare(cleanID) == .orderedSame })
+                ?? docs.firstIndex(where: { $0.title.caseInsensitiveCompare(docInput) == .orderedSame })
+                ?? docs.firstIndex(where: { $0.title.localizedCaseInsensitiveContains(docInput) })
+            guard let targetIdx = idx else {
+                return toolTextResult("Doc not found: \(docInput)", isError: true)
+            }
+            storage.recordVersionSnapshot(for: docs[targetIdx], source: "MCP")
+            if let v = args["title"] as? String { docs[targetIdx].title = v }
+            if let v = args["subtitle"] as? String { docs[targetIdx].subtitle = v }
+            if let v = args["notesMarkdown"] as? String { docs[targetIdx].notesMarkdown = v }
+            if let v = args["code"] as? String { docs[targetIdx].code = v }
+            if let v = args["language"] as? String { docs[targetIdx].language = v }
+            if let v = args["category"] as? String { docs[targetIdx].category = v }
+            if let v = args["folderName"] as? String {
+                docs[targetIdx].folderName = v.isEmpty ? nil : v
+                storage.ensureFolderExists(v)
+            }
+            if let v = args["tags"] as? [String] { docs[targetIdx].tags = v }
+            docs[targetIdx].updatedAt = Date()
+            try? storage.saveDocs(docs)
+            return toolTextResult("Updated '\(docs[targetIdx].title)' (doc:\(docs[targetIdx].id.uuidString)). Previous version saved to Version History.")
+
+        case "append_to_doc":
+            guard let docInput = args["doc"] as? String,
+                  let content = args["contentMarkdown"] as? String else {
+                return toolTextResult("Error: 'doc' and 'contentMarkdown' are required.", isError: true)
+            }
+            var docs = storage.loadDocs()
+            let cleanID = docInput.hasPrefix("doc:") ? String(docInput.dropFirst(4)) : docInput
+            let idx = docs.firstIndex(where: { $0.id.uuidString.caseInsensitiveCompare(cleanID) == .orderedSame })
+                ?? docs.firstIndex(where: { $0.title.caseInsensitiveCompare(docInput) == .orderedSame })
+                ?? docs.firstIndex(where: { $0.title.localizedCaseInsensitiveContains(docInput) })
+            guard let targetIdx = idx else {
+                return toolTextResult("Doc not found: \(docInput)", isError: true)
+            }
+            storage.recordVersionSnapshot(for: docs[targetIdx], source: "MCP")
+            let heading = (args["heading"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var addition = "\n\n"
+            if !heading.isEmpty { addition += "## \(heading)\n" }
+            addition += content
+            docs[targetIdx].notesMarkdown += addition
+            docs[targetIdx].updatedAt = Date()
+            try? storage.saveDocs(docs)
+            return toolTextResult("Appended content to '\(docs[targetIdx].title)' (doc:\(docs[targetIdx].id.uuidString)). Snapshot saved to Version History.")
+
+        case "list_folders":
+            let docs = storage.loadDocs()
+            let fromDocs = docs.compactMap { $0.folderName?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let allFolders = Array(Set(storage.loadCustomFolders() + fromDocs)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            if allFolders.isEmpty {
+                return toolTextResult("No folders created yet. Pass `folderName` to `add_doc_item`, `update_doc`, or `record_session_learning` to organize docs into folders.")
+            }
+            let lines = allFolders.map { f in
+                let count = docs.filter { $0.folderName?.caseInsensitiveCompare(f) == .orderedSame }.count
+                return "- **\(f)** (\(count) docs)"
+            }
+            return toolTextResult("# Folders (\(allFolders.count))\n\n" + lines.joined(separator: "\n"))
 
         case "delete_doc_item":
             guard let idStr = args["id"] as? String, let uuid = UUID(uuidString: idStr) else {
@@ -1402,7 +1875,7 @@ final class AegisDocsMCPServer {
             let graph = storage.loadGraph()
             let tokens = topic.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
 
-            // 1. Score seed nodes
+            // 1. Score seed nodes (Lexical + Semantic Similarity)
             var scored: [(node: MCPGraphNodeSummary, score: Int)] = []
             for n in nodes {
                 let hay = (n.title + " " + n.category + " " + n.tags.joined(separator: " ") + " " + n.snippetText).lowercased()
@@ -1413,10 +1886,20 @@ final class AegisDocsMCPServer {
                     if n.category.lowercased().contains(t) { s += 6 }
                     if hay.contains(t) { s += 3 }
                 }
+                let sem = MCPSemanticEngine.similarity(topic, n.title + " " + n.snippetText)
+                if sem >= 0.34 {
+                    s += Int(sem * 28)
+                }
                 if s > 0 { scored.append((n, s)) }
             }
             let seeds = scored.sorted { $0.score > $1.score }.prefix(maxDocs).map(\.node)
             var includedIDs = Set(seeds.map(\.id))
+
+            // Detect superseded / outdated nodes so AI avoids stale docs
+            var supersededBy: [String: String] = [:]
+            for link in graph.links where link.relation == "supersedes" {
+                supersededBy[link.targetID] = link.sourceID
+            }
 
             // 2. Pull 1-hop graph dependencies/neighbors of top seeds
             var relatedLinks: [MCPKnowledgeLink] = []
@@ -1460,7 +1943,14 @@ final class AegisDocsMCPServer {
             out += "## Support Docs & Code\n"
             for id in includedIDs {
                 guard let n = nodesByID[id] else { continue }
-                out += "\n### \(n.title) [\(n.kind) · \(n.category)]\nID: `\(n.id)` | Tags: \(n.tags.joined(separator: ", "))\n\(n.snippetText)\n"
+                let outdatedWarning: String
+                if let newerID = supersededBy[id] {
+                    let newerTitle = nodesByID[newerID]?.title ?? newerID
+                    outdatedWarning = "\n> ⚠️ **[OUTDATED / SUPERSEDED]** Prefer newer doc: **\(newerTitle)** (`\(newerID)`)"
+                } else {
+                    outdatedWarning = ""
+                }
+                out += "\n### \(n.title) [\(n.kind) · \(n.category)]\(outdatedWarning)\nID: `\(n.id)` | Tags: \(n.tags.joined(separator: ", "))\n\(n.snippetText)\n"
             }
 
             if includedIDs.isEmpty && matchingFindings.isEmpty {
@@ -1485,17 +1975,20 @@ final class AegisDocsMCPServer {
             if !tags.contains(sourceMCP.lowercased()) { tags.append(sourceMCP.lowercased()) }
 
             let now = Date()
+            let folderName = args["folderName"] as? String
+            storage.ensureFolderExists(folderName)
             let newDoc = MCPDocItem(
                 id: UUID(),
                 title: title,
                 subtitle: "[\(sourceMCP)] \(clusterName) — \(summary)",
-                kind: code.isEmpty ? "cheatSheet" : "snippet",
+                kind: code.isEmpty ? "note" : "snippet",
                 category: category,
                 urlString: nil,
                 code: code,
                 language: language,
                 notesMarkdown: notesMarkdown,
                 tags: tags,
+                folderName: folderName,
                 isFavorite: false,
                 hasOfflineArchive: false,
                 createdAt: now,
@@ -1579,6 +2072,8 @@ final class AegisDocsMCPServer {
                         let cTags = Set(cand.tags.map { $0.lowercased() })
                         var score = oTags.intersection(cTags).count * 20
                         if orphan.category.caseInsensitiveCompare(cand.category) == .orderedSame { score += 10 }
+                        let sem = MCPSemanticEngine.similarity(orphan.title + " " + orphan.snippetText, cand.title + " " + cand.snippetText)
+                        if sem >= 0.35 { score += Int(sem * 45) }
                         return (cand, score)
                     }
                     .filter { $0.1 >= 20 }
@@ -1665,6 +2160,88 @@ final class AegisDocsMCPServer {
                 }
             }
             return toolTextResult(out)
+
+        case "record_session_learning":
+            guard let title = args["title"] as? String,
+                  let problem = args["problem"] as? String,
+                  let solution = args["solution"] as? String else {
+                return toolTextResult("Error: title, problem, and solution are required.", isError: true)
+            }
+            let rootCause = (args["rootCause"] as? String) ?? ""
+            let code = (args["code"] as? String) ?? ""
+            let language = (args["language"] as? String) ?? "swift"
+            let folderName = args["folderName"] as? String
+            storage.ensureFolderExists(folderName)
+            var tags = (args["tags"] as? [String]) ?? []
+            if !tags.contains("learning") { tags.append("learning") }
+
+            var md = "## Problem\n\(problem)\n\n"
+            if !rootCause.isEmpty { md += "## Root Cause\n\(rootCause)\n\n" }
+            md += "## Solution\n\(solution)\n"
+            if !code.isEmpty { md += "\n## Key Code\n```\(language)\n\(code)\n```\n" }
+
+            let now = Date()
+            let note = MCPDocItem(
+                id: UUID(),
+                title: title,
+                subtitle: "Session Learning",
+                kind: "note",
+                category: "Other",
+                urlString: nil,
+                code: code,
+                language: language,
+                notesMarkdown: md,
+                tags: tags,
+                folderName: folderName,
+                isFavorite: false,
+                hasOfflineArchive: false,
+                createdAt: now,
+                updatedAt: now
+            )
+            var docs = storage.loadDocs()
+            docs.insert(note, at: 0)
+            try? storage.saveDocs(docs)
+
+            let nodeID = "doc:\(note.id.uuidString)"
+            let allNodes = storage.allGraphNodes()
+            var graph = storage.loadGraph()
+            var linkedCount = 0
+            if let linkTargets = args["linkTo"] as? [String] {
+                for raw in linkTargets {
+                    if let resolved = storage.resolveNodeID(raw, nodes: allNodes), resolved.id != nodeID {
+                        graph.links.insert(MCPKnowledgeLink(
+                            id: UUID(),
+                            sourceID: nodeID,
+                            targetID: resolved.id,
+                            relation: "learned_from",
+                            note: "Session learning: \(title)",
+                            sourceMCP: "session",
+                            createdAt: now
+                        ), at: 0)
+                        linkedCount += 1
+                    }
+                }
+            }
+            try? storage.saveGraph(graph)
+
+            var attachedBlueprint: String? = nil
+            if let bpInput = args["blueprint"] as? String, !bpInput.isEmpty {
+                var bps = storage.loadBlueprints()
+                if let bpIdx = bps.firstIndex(where: { $0.id.uuidString.caseInsensitiveCompare(bpInput) == .orderedSame || $0.title.localizedCaseInsensitiveContains(bpInput) }) {
+                    if !bps[bpIdx].linkedNodeIDs.contains(nodeID) {
+                        bps[bpIdx].linkedNodeIDs.append(nodeID)
+                        bps[bpIdx].updatedAt = now
+                        try? storage.saveBlueprints(bps)
+                        attachedBlueprint = bps[bpIdx].title
+                    }
+                }
+            }
+
+            var summaryMsg = "Recorded session learning '\(title)' (nodeID: \(nodeID), linked to \(linkedCount) docs"
+            if let folderName, !folderName.isEmpty { summaryMsg += ", folder: \(folderName)" }
+            if let attachedBlueprint { summaryMsg += ", attached to Blueprint '\(attachedBlueprint)'" }
+            summaryMsg += ")."
+            return toolTextResult(summaryMsg)
 
         default:
             return toolTextResult("Unknown tool: \(name)", isError: true)

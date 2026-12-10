@@ -134,6 +134,7 @@ struct DocItem: Identifiable, Codable, Hashable {
     var language: String
     var notesMarkdown: String
     var tags: [String]
+    var folderName: String?
     var isFavorite: Bool
     var hasOfflineArchive: Bool
     var createdAt: Date
@@ -150,6 +151,7 @@ struct DocItem: Identifiable, Codable, Hashable {
         language: String? = nil,
         notesMarkdown: String = "",
         tags: [String] = [],
+        folderName: String? = nil,
         isFavorite: Bool = false,
         hasOfflineArchive: Bool = false,
         createdAt: Date = Date(),
@@ -165,6 +167,7 @@ struct DocItem: Identifiable, Codable, Hashable {
         self.language = language ?? category.defaultLanguage
         self.notesMarkdown = notesMarkdown
         self.tags = tags
+        self.folderName = folderName
         self.isFavorite = isFavorite
         self.hasOfflineArchive = hasOfflineArchive
         self.createdAt = createdAt

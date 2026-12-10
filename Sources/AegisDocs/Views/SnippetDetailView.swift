@@ -21,9 +21,10 @@ struct SnippetDetailView: View {
                     notesSection
                 }
             }
-            .padding(20)
+            .padding(.horizontal, AegisDS.pageHorizontal)
+            .padding(.vertical, AegisDS.pageVertical)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(nsColor: .textBackgroundColor))
         .onChange(of: item.id) { _, _ in
             isEditingInline = false
         }
@@ -68,23 +69,20 @@ struct SnippetDetailView: View {
 
                 Spacer()
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Button {
                         store.toggleFavorite(item)
                     } label: {
                         Image(systemName: item.isFavorite ? "star.fill" : "star")
-                            .foregroundStyle(item.isFavorite ? .yellow : .secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .buttonStyle(AegisIconButtonStyle(tint: item.isFavorite ? .yellow : .secondary))
                     .help("Toggle Favorite")
 
                     if isEditingInline {
                         Button("Cancel") {
                             isEditingInline = false
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .buttonStyle(AegisSecondaryButtonStyle())
 
                         Button("Save") {
                             var updated = item
@@ -94,8 +92,7 @@ struct SnippetDetailView: View {
                             isEditingInline = false
                             store.showToast("Saved changes")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
+                        .buttonStyle(AegisPrimaryButtonStyle())
                     } else {
                         Button {
                             draftCode = item.code
@@ -104,16 +101,14 @@ struct SnippetDetailView: View {
                         } label: {
                             Label("Quick Edit", systemImage: "square.and.pencil")
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .buttonStyle(AegisSecondaryButtonStyle())
 
                         Button {
                             store.editingItem = item
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .buttonStyle(AegisIconButtonStyle())
                         .help("Edit Metadata & Tags")
                     }
                 }
@@ -171,9 +166,7 @@ struct SnippetDetailView: View {
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
-                    .controlSize(.large)
+                    .buttonStyle(AegisPrimaryButtonStyle(tint: .green))
                     .disabled(isRunningSnippet)
                 }
 
@@ -186,11 +179,8 @@ struct SnippetDetailView: View {
                     }
                 } label: {
                     Label(copiedRecently ? "Copied!" : "Copy Code", systemImage: copiedRecently ? "checkmark" : "doc.on.doc")
-                        .font(.subheadline.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(copiedRecently ? .green : .accentColor)
-                .controlSize(.large)
+                .buttonStyle(AegisPrimaryButtonStyle(tint: copiedRecently ? .green : AegisDS.accent))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

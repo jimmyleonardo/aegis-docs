@@ -24,136 +24,109 @@ struct SpatialCanvasView: View {
     var body: some View {
         let board = store.canvasBoard
 
-        ZStack {
-            bgColor.ignoresSafeArea()
-
-            // Subtle dot grid + curved connection arrows
-            GeometryReader { geo in
-                Canvas { context, size in
-                    drawGrid(context: &context, size: size)
-                    drawConnections(context: &context, size: size, board: board)
-                }
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture()
-                        .onChanged { val in
-                            if val.translation == .zero { dragStartPan = panOffset }
-                            panOffset = CGSize(
-                                width: dragStartPan.width + val.translation.width,
-                                height: dragStartPan.height + val.translation.height
-                            )
-                        }
-                        .onEnded { _ in
-                            dragStartPan = panOffset
-                        }
-                )
-                .onTapGesture {
-                    selectedCardID = nil
-                    connectingFromCardID = nil
-                    editingCardID = nil
+        VStack(spacing: 0) {
+            AegisPageHeader(
+                title: "Architecture Canvas",
+                subtitle: board.cards.isEmpty
+                    ? "Visual 2D space to arrange cards, docs, and system flows"
+                    : "\(board.cards.count) cards • \(board.connections.count) connections"
+            ) {
+                if let fromID = connectingFromCardID,
+                   let fromCard = board.cards.first(where: { $0.id == fromID }) {
+                    Text("Click target card for \"\(fromCard.title)\"")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Button("Cancel") { connectingFromCardID = nil }
+                        .buttonStyle(AegisSecondaryButtonStyle())
                 }
 
-                // Draggable Cards Layer
-                ForEach(board.cards) { card in
-                    canvasCardView(card: card, in: geo.size)
+                Button {
+                    isShowingDocPicker.toggle()
+                } label: {
+                    Label("Drop Doc", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(AegisSecondaryButtonStyle())
+                .popover(isPresented: $isShowingDocPicker, arrowEdge: .bottom) {
+                    dropDocPopover
+                }
+
+                Button {
+                    addFreeTextCard()
+                } label: {
+                    Label("Add Card", systemImage: "plus.rectangle")
+                }
+                .buttonStyle(AegisPrimaryButtonStyle())
+
+                if !board.cards.isEmpty {
+                    Button(role: .destructive) {
+                        store.clearCanvasBoard()
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(AegisIconButtonStyle(isDestructive: true))
+                    .help("Clear Canvas")
                 }
             }
 
-            // Top Floating Toolbar
-            VStack {
-                HStack(spacing: 10) {
-                    Label("Architecture Canvas", systemImage: "rectangle.3.group")
-                        .font(.callout.weight(.bold))
+            ZStack {
+                bgColor
 
-                    Divider().frame(height: 18)
-
-                    Button {
-                        addFreeTextCard()
-                    } label: {
-                        Label("Add Card", systemImage: "plus.rectangle")
+                // Subtle dot grid + curved connection arrows
+                GeometryReader { geo in
+                    Canvas { context, size in
+                        drawGrid(context: &context, size: size)
+                        drawConnections(context: &context, size: size, board: board)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(red: 0.56, green: 0.44, blue: 1.0))
-                    .controlSize(.regular)
-
-                    Button {
-                        isShowingDocPicker.toggle()
-                    } label: {
-                        Label("Drop Doc", systemImage: "doc.badge.plus")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .popover(isPresented: $isShowingDocPicker, arrowEdge: .bottom) {
-                        dropDocPopover
-                    }
-
-                    if let fromID = connectingFromCardID,
-                       let fromCard = board.cards.first(where: { $0.id == fromID }) {
-                        HStack(spacing: 6) {
-                            Text("Click another card to connect from \"\(fromCard.title)\"")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.orange)
-                            Button("Cancel") { connectingFromCardID = nil }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                        }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture()
+                            .onChanged { val in
+                                if val.translation == .zero { dragStartPan = panOffset }
+                                panOffset = CGSize(
+                                    width: dragStartPan.width + val.translation.width,
+                                    height: dragStartPan.height + val.translation.height
+                                )
+                            }
+                            .onEnded { _ in
+                                dragStartPan = panOffset
+                            }
+                    )
+                    .onTapGesture {
+                        selectedCardID = nil
+                        connectingFromCardID = nil
+                        editingCardID = nil
                     }
 
-                    Spacer()
-
-                    if !board.cards.isEmpty {
-                        Button(role: .destructive) {
-                            store.clearCanvasBoard()
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                        .help("Clear Canvas")
+                    // Draggable Cards Layer
+                    ForEach(board.cards) { card in
+                        canvasCardView(card: card, in: geo.size)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(cardBg.opacity(0.95))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.1), lineWidth: 1))
-                .shadow(color: .black.opacity(isDark ? 0.35 : 0.08), radius: 10, y: 3)
-                .padding(14)
 
-                Spacer()
-
-                // Bottom Zoom Bar
-                HStack {
-                    if board.cards.isEmpty {
-                        Text("Add Cards or Drop Docs to visually plan system architecture, then connect them with arrows.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(cardBg.opacity(0.92))
-                            .clipShape(Capsule())
-                    }
+                // Bottom Zoom Bar (Identical to Knowledge Graph!)
+                VStack {
                     Spacer()
-                    HStack(spacing: 4) {
-                        Button { zoomScale = max(0.45, zoomScale - 0.15) } label: {
-                            Image(systemName: "minus").frame(width: 28, height: 28)
-                        }.buttonStyle(.plain)
-                        Text("\(Int(zoomScale * 100))%").font(.caption2.monospaced()).frame(width: 42)
-                        Button { zoomScale = min(2.0, zoomScale + 0.15) } label: {
-                            Image(systemName: "plus").frame(width: 28, height: 28)
-                        }.buttonStyle(.plain)
-                        Button {
-                            withAnimation { panOffset = .zero; dragStartPan = .zero; zoomScale = 1.0 }
-                        } label: {
-                            Image(systemName: "viewfinder").frame(width: 28, height: 28)
-                        }.buttonStyle(.plain)
+                    HStack {
+                        if board.cards.isEmpty {
+                            Text("Click Add Card or Drop Doc to start mapping your architecture.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 14)
+                                .frame(height: AegisDS.buttonHeight)
+                                .background(.regularMaterial)
+                                .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+                        }
+                        Spacer()
+                        AegisZoomControl(zoomScale: $zoomScale, minZoom: 0.45, maxZoom: 2.0) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                panOffset = .zero
+                                dragStartPan = .zero
+                                zoomScale = 1.0
+                            }
+                        }
                     }
-                    .padding(.horizontal, 8)
-                    .background(cardBg.opacity(0.94))
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.1), lineWidth: 1))
+                    .padding(16)
                 }
-                .padding(14)
             }
         }
     }

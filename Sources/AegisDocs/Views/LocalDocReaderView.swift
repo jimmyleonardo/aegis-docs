@@ -52,8 +52,7 @@ struct LocalDocReaderView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .buttonStyle(AegisIconButtonStyle())
                 .help("Reload from Disk")
 
                 Button {
@@ -61,8 +60,7 @@ struct LocalDocReaderView: View {
                 } label: {
                     Image(systemName: "doc.on.doc")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .buttonStyle(AegisIconButtonStyle())
                 .help("Copy All")
 
                 Button {
@@ -70,12 +68,11 @@ struct LocalDocReaderView: View {
                 } label: {
                     Image(systemName: "folder")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .buttonStyle(AegisIconButtonStyle())
                 .help("Reveal in Finder")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, AegisDS.topBarHorizontal)
+            .frame(height: AegisDS.topBarHeight)
             .background(.bar)
 
             Divider()

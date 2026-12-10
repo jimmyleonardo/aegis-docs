@@ -50,11 +50,12 @@ struct ItemEditorSheet: View {
                     .font(.headline)
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(AegisSecondaryButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 Button(existingItem == nil ? "Add" : "Save") {
                     saveItem()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(AegisPrimaryButtonStyle())
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
             }

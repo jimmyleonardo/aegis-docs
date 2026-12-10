@@ -96,6 +96,33 @@ enum KnowledgeGraphEngine {
         return results
     }
 
+    /// Extracts Obsidian-style inline `#tag` and `#nested/tag` from Markdown text, ignoring fenced code blocks, headings, and hex colors.
+    static func extractInlineTags(from text: String) -> [String] {
+        guard text.contains("#") else { return [] }
+        // Strip fenced code blocks first so `#include` or hex colors inside code aren't treated as tags
+        var cleaned = text
+        if let codeRegex = try? NSRegularExpression(pattern: "(?s)```.*?```") {
+            cleaned = codeRegex.stringByReplacingMatches(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned), withTemplate: " ")
+        }
+        let pattern = #"(?:^|[\s,(])#([A-Za-z][A-Za-z0-9_\-/]{1,32})\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let matches = regex.matches(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned))
+        var tags: [String] = []
+        var seen = Set<String>()
+        for match in matches {
+            guard match.numberOfRanges > 1,
+                  let range = Range(match.range(at: 1), in: cleaned) else { continue }
+            let raw = String(cleaned[range]).lowercased()
+            // Skip pure hex-like 6-char tokens
+            if raw.count == 6 && raw.allSatisfy({ $0.isHexDigit }) { continue }
+            if !seen.contains(raw) {
+                seen.insert(raw)
+                tags.append(raw)
+            }
+        }
+        return tags
+    }
+
     static func buildSnapshot(
         items: [DocItem],
         learningPaths: [LearningPath],
@@ -118,13 +145,16 @@ enum KnowledgeGraphEngine {
             case .cheatSheet: kind = .cheatSheet
             }
             let text = [item.title, item.subtitle, item.notesMarkdown, item.tags.joined(separator: " ")].joined(separator: "\n")
+            let inlineTags = extractInlineTags(from: item.notesMarkdown)
+            let mergedTags = Array(Set(item.tags.map { $0.lowercased() } + inlineTags)).sorted()
+            let groupCategory = (item.folderName?.isEmpty == false) ? item.folderName! : item.category.rawValue
             let node = KnowledgeNode(
                 id: nodeID,
                 title: item.title,
-                subtitle: item.subtitle.isEmpty ? item.category.rawValue : item.subtitle,
+                subtitle: item.subtitle.isEmpty ? groupCategory : item.subtitle,
                 kind: kind,
-                category: item.category.rawValue,
-                tags: item.tags,
+                category: groupCategory,
+                tags: mergedTags,
                 searchableText: text
             )
             rawNodes.append(node)
@@ -161,13 +191,15 @@ enum KnowledgeGraphEngine {
             } else {
                 fileText = ""
             }
+            let inlineTags = extractInlineTags(from: fileText)
+            let mergedLocalTags = Array(Set([file.folderName.lowercased(), ext] + inlineTags)).sorted()
             let node = KnowledgeNode(
                 id: nodeID,
                 title: URL(fileURLWithPath: file.filePath).lastPathComponent,
                 subtitle: "\(file.folderName) / \(file.relativePath)",
                 kind: .localFile,
                 category: file.folderName,
-                tags: [file.folderName.lowercased(), ext],
+                tags: mergedLocalTags,
                 searchableText: fileText
             )
             rawNodes.append(node)

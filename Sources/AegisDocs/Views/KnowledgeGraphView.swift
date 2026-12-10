@@ -165,8 +165,8 @@ struct KnowledgeGraphView: View {
     @State private var activeClusterFilterID: String?
     @State private var localDepthMode: Int = 0 // 0 = Global, 1 = 1-Hop, 2 = 2-Hop
 
-    // Obsidian-style settings panel
-    @State private var isSettingsOpen: Bool = true
+    // Obsidian-style settings panel (hidden by default for a clean, calm graph)
+    @State private var isSettingsOpen: Bool = false
     @State private var filterText: String = ""
     @State private var showClusterHulls: Bool = true
     @State private var showEdgeLabels: Bool = false
@@ -230,54 +230,105 @@ struct KnowledgeGraphView: View {
     }
 
     var body: some View {
-        ZStack {
-            graphBg.ignoresSafeArea()
+        VStack(spacing: 0) {
+            AegisPageHeader(
+                title: "Knowledge Graph",
+                subtitle: "\(visibleNodeIDs.count) docs • \(snapshot.edges.count) links • \(snapshot.clusters.count) clusters"
+            ) {
+                Button {
+                    store.autoLinkHighConfidenceSuggestions()
+                } label: {
+                    Label("Auto-Link", systemImage: "sparkles")
+                }
+                .buttonStyle(AegisSecondaryButtonStyle())
 
-            if snapshot.nodes.isEmpty {
-                emptyGraphState
-            } else {
-                graphCanvasLayer
+                Button {
+                    isShowingLinkSheet = true
+                } label: {
+                    Label("Link Docs", systemImage: "link")
+                }
+                .buttonStyle(AegisPrimaryButtonStyle())
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isSettingsOpen.toggle()
+                    }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .buttonStyle(AegisIconButtonStyle(tint: isSettingsOpen ? AegisDS.accent : .primary))
+                .help("Graph Controls & Forces")
             }
 
-            // Top-Left: Cluster Pills & Stats Header
-            VStack {
-                HStack(alignment: .top, spacing: 12) {
-                    clusterBarOverlay
-                    Spacer()
-                    if isSettingsOpen {
-                        settingsPanelOverlay
-                    } else {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                isSettingsOpen = true
-                            }
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(fgPrimary)
-                                .frame(width: 36, height: 36)
-                                .background(panelBg.opacity(0.95))
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(panelBorder, lineWidth: 1))
+            // Unified Cluster Filter Sub-bar (Same 34pt height & 9pt radius as Library!)
+            if !snapshot.clusters.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        AegisFilterPillButton(
+                            title: "All Clusters",
+                            dotColor: AegisDS.accent,
+                            count: snapshot.nodes.count,
+                            isSelected: activeClusterFilterID == nil
+                        ) {
+                            activeClusterFilterID = nil
+                            simulation.reheat(to: 0.45)
                         }
-                        .buttonStyle(.plain)
-                        .help("Graph Display & Forces")
+                        ForEach(snapshot.clusters) { cluster in
+                            AegisFilterPillButton(
+                                title: cluster.name,
+                                dotColor: cluster.color,
+                                count: cluster.nodeIDs.count,
+                                isSelected: activeClusterFilterID == cluster.id,
+                                tint: cluster.color
+                            ) {
+                                activeClusterFilterID = (activeClusterFilterID == cluster.id) ? nil : cluster.id
+                                simulation.reheat(to: 0.45)
+                            }
+                        }
                     }
+                    .padding(.horizontal, AegisDS.topBarHorizontal)
+                    .padding(.vertical, 10)
                 }
-                .padding(14)
+                .background(Color(nsColor: .windowBackgroundColor))
+                Divider().opacity(0.45)
+            }
 
-                Spacer()
+            ZStack {
+                graphBg
 
-                // Bottom row: Selected Node HUD (left) + Zoom Controls (right)
-                HStack(alignment: .bottom) {
-                    if let selID = selectedNodeID, let node = snapshot.nodesByID[selID] {
-                        selectedNodeHUD(node)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                if snapshot.nodes.isEmpty {
+                    emptyGraphState
+                } else {
+                    graphCanvasLayer
+                }
+
+                VStack {
+                    HStack(alignment: .top) {
+                        Spacer()
+                        if isSettingsOpen {
+                            settingsPanelOverlay
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
                     }
+                    .padding(16)
+
                     Spacer()
-                    zoomControlsOverlay
+
+                    HStack(alignment: .bottom) {
+                        if let selID = selectedNodeID, let node = snapshot.nodesByID[selID] {
+                            selectedNodeHUD(node)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        Spacer()
+                        AegisZoomControl(zoomScale: $zoomScale) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                panOffset = .zero
+                                zoomScale = 1.0
+                            }
+                        }
+                    }
+                    .padding(16)
                 }
-                .padding(14)
             }
         }
         .onAppear {
@@ -687,10 +738,11 @@ struct KnowledgeGraphView: View {
 
     private var settingsPanelOverlay: some View {
         @Bindable var store = store
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 14) {
+            // Header
             HStack {
                 Label("Graph Controls", systemImage: "slider.horizontal.3")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(fgPrimary)
                 Spacer()
                 Button {
@@ -701,18 +753,21 @@ struct KnowledgeGraphView: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(fgSecondary)
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.06))
+                        .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
             }
 
             // Filter search
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(fgSecondary)
                 TextField("Filter nodes or #tag...", text: $filterText)
                     .textFieldStyle(.plain)
-                    .font(.caption)
+                    .font(.system(size: 12.5))
                     .foregroundStyle(fgPrimary)
                 if !filterText.isEmpty {
                     Button { filterText = "" } label: {
@@ -723,43 +778,53 @@ struct KnowledgeGraphView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
             .background(isDark ? Color.black.opacity(0.32) : Color.black.opacity(0.05))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
 
-            // Cluster Mode
-            VStack(alignment: .leading, spacing: 4) {
-                Text("CLUSTERING")
+            // Cluster Mode (Clean 2x2 Grid — never overflows!)
+            VStack(alignment: .leading, spacing: 7) {
+                Text("GROUP BY")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(fgSecondary)
-                Picker("Clustering", selection: $store.graphClusteringMode) {
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                     ForEach(GraphClusteringMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        let selected = store.graphClusteringMode == mode
+                        Button {
+                            store.graphClusteringMode = mode
+                        } label: {
+                            Text(mode.rawValue)
+                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? .white : fgPrimary.opacity(0.85))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(selected ? Color(red: 0.54, green: 0.42, blue: 0.98) : Color.primary.opacity(0.07))
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.small)
             }
-
-            // Display Toggles
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle("Cluster Halos", isOn: $showClusterHulls)
-                Toggle("Shared-Tag Links", isOn: $store.graphIncludeSharedTags)
-                Toggle("Relation Labels", isOn: $showEdgeLabels)
-                Toggle("Show Orphans", isOn: $showOrphans)
-            }
-            .font(.caption)
-            .foregroundStyle(fgPrimary.opacity(0.9))
-            .toggleStyle(.switch)
-            .controlSize(.mini)
 
             Divider().overlay(panelBorder)
 
-            // Forces (Obsidian-style)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("FORCES")
+            // Display Toggles (Clean Right-Aligned Switches)
+            VStack(spacing: 9) {
+                toggleRow("Cluster Halos", isOn: $showClusterHulls)
+                toggleRow("Shared-Tag Links", isOn: $store.graphIncludeSharedTags)
+                toggleRow("Relation Labels", isOn: $showEdgeLabels)
+                toggleRow("Show Unlinked Notes", isOn: $showOrphans)
+            }
+
+            Divider().overlay(panelBorder)
+
+            // Forces (Clean Sliders)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("LAYOUT FORCES")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(fgSecondary)
                 forceSlider(title: "Repel", value: $simulation.repelForce, range: 800...5500)
@@ -769,61 +834,85 @@ struct KnowledgeGraphView: View {
 
             Divider().overlay(panelBorder)
 
-            // Actions
-            HStack(spacing: 6) {
-                Button {
-                    isShowingLinkSheet = true
-                } label: {
-                    Label("Link Docs", systemImage: "link.badge.plus")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
+            // Clean Action Buttons
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        isShowingLinkSheet = true
+                    } label: {
+                        Label("Link Docs", systemImage: "link")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .background(Color(red: 0.54, green: 0.42, blue: 0.98))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        store.autoLinkHighConfidenceSuggestions()
+                    } label: {
+                        Label("Auto-Link", systemImage: "sparkles")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(fgPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .background(Color.primary.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(red: 0.52, green: 0.38, blue: 0.96))
-                .controlSize(.regular)
 
                 Button {
-                    store.autoLinkHighConfidenceSuggestions()
+                    simulation.resetLayout(snapshot: snapshot)
+                    panOffset = .zero
+                    zoomScale = 1.0
                 } label: {
-                    Label("Auto-Link", systemImage: "sparkles")
-                        .font(.caption.weight(.semibold))
+                    Label("Reset Layout & Center", systemImage: "arrow.counterclockwise")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(fgPrimary.opacity(0.9))
                         .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .background(Color.primary.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .buttonStyle(.plain)
             }
-
-            Button {
-                simulation.resetLayout(snapshot: snapshot)
-                panOffset = .zero
-                zoomScale = 1.0
-            } label: {
-                Label("Reset Layout & Center", systemImage: "arrow.counterclockwise")
-                    .font(.caption)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
         }
-        .padding(12)
-        .frame(width: 248)
-        .background(panelBg.opacity(0.96))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(panelBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(isDark ? 0.35 : 0.10), radius: 12)
+        .padding(16)
+        .frame(width: 288)
+        .background(panelBg.opacity(0.97))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(panelBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(isDark ? 0.42 : 0.12), radius: 16, y: 6)
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 12.5))
+                .foregroundStyle(fgPrimary.opacity(0.9))
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(Color(red: 0.54, green: 0.42, blue: 0.98))
+        }
     }
 
     private func forceSlider(title: String, value: Binding<CGFloat>, range: ClosedRange<CGFloat>) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Text(title)
-                .font(.caption2)
+                .font(.system(size: 12))
                 .foregroundStyle(fgSecondary)
-                .frame(width: 62, alignment: .leading)
+                .frame(width: 72, alignment: .leading)
             Slider(value: value, in: range) { _ in
                 simulation.reheat(to: 0.6)
             }
-            .controlSize(.mini)
-            .tint(Color(red: 0.56, green: 0.44, blue: 1.0))
+            .controlSize(.small)
+            .tint(Color(red: 0.54, green: 0.42, blue: 0.98))
         }
     }
 
@@ -872,30 +961,23 @@ struct KnowledgeGraphView: View {
                     store.openNode(id: node.id)
                 } label: {
                     Label("Open", systemImage: "arrow.up.right.square")
-                        .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(red: 0.52, green: 0.38, blue: 0.96))
-                .controlSize(.large)
+                .buttonStyle(AegisPrimaryButtonStyle())
 
                 Button {
                     localDepthMode = (localDepthMode + 1) % 3
                     simulation.reheat(to: 0.5)
                 } label: {
                     Label(localDepthMode == 0 ? "Global" : "Local \(localDepthMode)-Hop", systemImage: "scope")
-                        .font(.caption.weight(.medium))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .buttonStyle(AegisSecondaryButtonStyle())
 
                 Button {
                     isShowingLinkSheet = true
                 } label: {
                     Label("Link", systemImage: "link")
-                        .font(.caption.weight(.medium))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .buttonStyle(AegisSecondaryButtonStyle())
             }
         }
         .padding(12)
@@ -967,15 +1049,12 @@ struct KnowledgeGraphView: View {
                 Button("Manage Docs Packs") {
                     store.isShowingDocsetCatalog = true
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(red: 0.52, green: 0.38, blue: 0.96))
-                .controlSize(.large)
+                .buttonStyle(AegisPrimaryButtonStyle())
 
                 Button("Link Local Folder") {
                     store.linkLocalFolderViaPanel()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .buttonStyle(AegisSecondaryButtonStyle())
             }
         }
     }

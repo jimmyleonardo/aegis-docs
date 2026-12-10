@@ -15,6 +15,8 @@ final class DocStore {
     var mcpFindings: [MCPFindingRecord] = []
     var blueprints: [ProjectBlueprint] = []
     var canvasBoard: SpatialCanvasBoard = SpatialCanvasBoard()
+    var customFolders: [String] = []
+    var versionHistory: [UUID: [DocVersionSnapshot]] = [:]
     var graphClusteringMode: GraphClusteringMode = .autoCluster
     var graphIncludeSharedTags: Bool = true
     var focusedGraphNodeID: String?
@@ -40,8 +42,9 @@ final class DocStore {
     var newItemPresetTitle: String?
     var toastMessage: String?
 
-    // Live MCP status, Theme & iCloud Sync
+    // Live MCP status, Updater, Theme & iCloud Sync
     var mcpManager = MCPClientManager()
+    var updater = AppUpdaterService()
     var isICloudSyncEnabled: Bool = false
     var themeMode: AppThemeMode = .system
 
@@ -116,6 +119,14 @@ final class DocStore {
         appSupportDir.appendingPathComponent("canvas_board.json")
     }
 
+    var customFoldersFileURL: URL {
+        appSupportDir.appendingPathComponent("custom_folders.json")
+    }
+
+    var versionHistoryFileURL: URL {
+        appSupportDir.appendingPathComponent("version_history.json")
+    }
+
     var offlineArchivesDir: URL {
         let dir = appSupportDir.appendingPathComponent("offline_archives", isDirectory: true)
         if !fileManager.fileExists(atPath: dir.path) {
@@ -142,15 +153,14 @@ final class DocStore {
         loadKnowledgeGraph()
         loadBlueprints()
         loadCanvasBoard()
+        loadCustomFolders()
+        loadVersionHistory()
         mcpManager.refreshStatuses()
-        if let firstPath = learningPaths.first {
-            openLearningPathInTab(firstPath)
-        } else if let first = items.first {
-            openInTab(first)
-        } else {
-            openDashboardTab()
-        }
         startLiveFileWatcher()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            await self?.updater.checkForUpdates(silent: true)
+        }
     }
 
     // MARK: - Live File Watcher (Syncs automatically with devdash-mcp!)
@@ -612,8 +622,12 @@ final class DocStore {
         showToast("Added \"\(newItem.title)\"")
     }
 
-    func update(_ item: DocItem) {
+    func update(_ item: DocItem, recordSnapshot: Bool = true) {
         guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let previous = items[idx]
+        if recordSnapshot {
+            recordSnapshotIfMeaningful(previous: previous, updated: item, source: "Edit")
+        }
         var updated = item
         updated.updatedAt = Date()
         items[idx] = updated
@@ -622,6 +636,90 @@ final class DocStore {
             openTabs[i].urlString = updated.urlString
         }
         save()
+    }
+
+    // MARK: - Auto Version History & Restore
+
+    func loadVersionHistory() {
+        if fileManager.fileExists(atPath: versionHistoryFileURL.path),
+           let data = try? Data(contentsOf: versionHistoryFileURL),
+           let decoded = try? decoder.decode([UUID: [DocVersionSnapshot]].self, from: data) {
+            versionHistory = decoded
+        } else {
+            versionHistory = [:]
+        }
+    }
+
+    func saveVersionHistory() {
+        if let data = try? encoder.encode(versionHistory) {
+            try? data.write(to: versionHistoryFileURL, options: .atomic)
+        }
+    }
+
+    func snapshots(for docID: UUID) -> [DocVersionSnapshot] {
+        versionHistory[docID] ?? []
+    }
+
+    func recordManualSnapshot(for item: DocItem, source: String = "Snapshot") {
+        let snap = DocVersionSnapshot(
+            docID: item.id,
+            title: item.title,
+            notesMarkdown: item.notesMarkdown,
+            code: item.code,
+            tags: item.tags,
+            source: source
+        )
+        var list = versionHistory[item.id] ?? []
+        list.insert(snap, at: 0)
+        if list.count > 25 { list = Array(list.prefix(25)) }
+        versionHistory[item.id] = list
+        saveVersionHistory()
+    }
+
+    private func recordSnapshotIfMeaningful(previous: DocItem, updated: DocItem, source: String) {
+        let prevBody = previous.notesMarkdown + "\n" + previous.code
+        let newBody = updated.notesMarkdown + "\n" + updated.code
+        guard prevBody != newBody || previous.title != updated.title else { return }
+        guard !prevBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+        let existing = versionHistory[previous.id] ?? []
+        if let latest = existing.first {
+            let elapsed = Date().timeIntervalSince(latest.savedAt)
+            let charDelta = abs(newBody.count - (latest.notesMarkdown.count + latest.code.count))
+            // Throttle auto-snapshots: save when >=45s passed or >=60 chars changed
+            if elapsed < 45 && charDelta < 60 { return }
+        }
+        recordManualSnapshot(for: previous, source: source)
+    }
+
+    func restoreSnapshot(_ snapshot: DocVersionSnapshot) {
+        guard let idx = items.firstIndex(where: { $0.id == snapshot.docID }) else { return }
+        let current = items[idx]
+        recordManualSnapshot(for: current, source: "Pre-Restore")
+        var restored = current
+        restored.title = snapshot.title
+        restored.notesMarkdown = snapshot.notesMarkdown
+        restored.code = snapshot.code
+        restored.tags = snapshot.tags
+        restored.updatedAt = Date()
+        items[idx] = restored
+        for i in openTabs.indices where openTabs[i].itemID == restored.id {
+            openTabs[i].title = restored.title
+        }
+        save()
+        graphRevision += 1
+        showToast("Restored version from \(snapshot.savedAt.formatted(date: .abbreviated, time: .shortened))")
+    }
+
+    // MARK: - Smart Developer Templates
+
+    func createNoteFromTemplate(_ template: DocTemplate, folderName: String? = nil) {
+        createInstantMarkdownNote(
+            title: template.defaultTitle,
+            initialMarkdown: template.markdownBody,
+            tags: template.tags,
+            folderName: folderName
+        )
     }
 
     func delete(_ item: DocItem) {
@@ -1133,7 +1231,12 @@ final class DocStore {
     }
 
     /// Obsidian/Notion-style instant blank Markdown Note creation — zero modal friction.
-    func createInstantMarkdownNote(title: String? = nil, initialMarkdown: String = "", tags: [String] = []) {
+    func createInstantMarkdownNote(
+        title: String? = nil,
+        initialMarkdown: String = "",
+        tags: [String] = [],
+        folderName: String? = nil
+    ) {
         let baseTitle = title ?? nextUntitledNoteTitle()
         let note = DocItem(
             title: baseTitle,
@@ -1145,6 +1248,7 @@ final class DocStore {
             language: "markdown",
             notesMarkdown: initialMarkdown,
             tags: tags,
+            folderName: folderName,
             isFavorite: false
         )
         items.insert(note, at: 0)
@@ -1152,6 +1256,69 @@ final class DocStore {
         graphRevision += 1
         openInTab(note)
         showToast("Created Markdown Note \"\(baseTitle)\"")
+    }
+
+    // MARK: - Custom Folders / Grouping
+
+    var allFolderNames: [String] {
+        let fromItems = items.compactMap { $0.folderName?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return Array(Set(customFolders + fromItems)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    func loadCustomFolders() {
+        if fileManager.fileExists(atPath: customFoldersFileURL.path),
+           let data = try? Data(contentsOf: customFoldersFileURL),
+           let decoded = try? decoder.decode([String].self, from: data) {
+            customFolders = decoded
+        } else {
+            customFolders = []
+        }
+    }
+
+    func saveCustomFolders() {
+        if let data = try? encoder.encode(customFolders) {
+            try? data.write(to: customFoldersFileURL, options: .atomic)
+        }
+    }
+
+    func createFolder(named rawName: String) {
+        let clean = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if !customFolders.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
+            customFolders.append(clean)
+            customFolders.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            saveCustomFolders()
+            showToast("Created folder \"\(clean)\"")
+        }
+    }
+
+    func deleteFolder(named name: String) {
+        customFolders.removeAll { $0.caseInsensitiveCompare(name) == .orderedSame }
+        for idx in items.indices where items[idx].folderName?.caseInsensitiveCompare(name) == .orderedSame {
+            items[idx].folderName = nil
+        }
+        saveCustomFolders()
+        save()
+        graphRevision += 1
+        showToast("Removed folder \"\(name)\" (notes kept in Library)")
+    }
+
+    func moveItem(_ item: DocItem, toFolder folderName: String?) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let clean = folderName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        items[idx].folderName = (clean?.isEmpty == false) ? clean : nil
+        items[idx].updatedAt = Date()
+        if let f = items[idx].folderName, !customFolders.contains(where: { $0.caseInsensitiveCompare(f) == .orderedSame }) {
+            customFolders.append(f)
+            saveCustomFolders()
+        }
+        save()
+        graphRevision += 1
+        if let f = items[idx].folderName {
+            showToast("Moved \"\(item.title)\" to \(f)")
+        } else {
+            showToast("Removed \"\(item.title)\" from folder")
+        }
     }
 
     private func nextUntitledNoteTitle() -> String {

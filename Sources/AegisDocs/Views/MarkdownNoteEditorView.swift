@@ -25,13 +25,16 @@ struct MarkdownNoteEditorView: View {
     @State private var draftTitle: String = ""
     @State private var draftMarkdown: String = ""
     @State private var draftCategory: DocCategory = .other
+    @State private var draftFolder: String? = nil
     @State private var draftTags: [String] = []
     @State private var newTagText: String = ""
-    @State private var mode: MarkdownEditorMode = .split
+    @State private var mode: MarkdownEditorMode = .edit
     @State private var isShowingWikiPicker: Bool = false
     @State private var wikiSearchText: String = ""
     @State private var saveTask: Task<Void, Never>?
     @State private var isDirty: Bool = false
+    @State private var isConfirmingDelete: Bool = false
+    @State private var isShowingHistory: Bool = false
     @FocusState private var isTitleFocused: Bool
 
     var body: some View {
@@ -85,8 +88,16 @@ struct MarkdownNoteEditorView: View {
             flushSave()
             loadFromItem(item)
         }
+        .onChange(of: item.updatedAt) { _, _ in
+            if !isDirty {
+                loadFromItem(item)
+            }
+        }
         .onDisappear {
             flushSave()
+        }
+        .sheet(isPresented: $isShowingHistory) {
+            VersionHistorySheet(item: item)
         }
     }
 
@@ -106,7 +117,7 @@ struct MarkdownNoteEditorView: View {
             Divider().frame(height: 18)
 
             // Quick Markdown formatting helpers (Notion/Obsidian style)
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 formatButton("H1", help: "Heading 1") { appendSnippet("\n# ") }
                 formatButton("H2", help: "Heading 2") { appendSnippet("\n## ") }
                 formatButton("B", help: "Bold") { appendSnippet("**bold**") }
@@ -116,17 +127,17 @@ struct MarkdownNoteEditorView: View {
                 Button {
                     isShowingWikiPicker.toggle()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "link")
-                            .font(.caption2.bold())
+                            .font(.system(size: 11.5, weight: .semibold))
                         Text("[[Link]]")
-                            .font(.caption.monospaced().weight(.semibold))
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color(red: 0.56, green: 0.44, blue: 1.0).opacity(0.16))
-                    .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .padding(.horizontal, 10)
+                    .frame(height: AegisDS.buttonHeight)
+                    .background(AegisDS.accent.opacity(0.15))
+                    .foregroundStyle(AegisDS.accent)
+                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
                 }
                 .buttonStyle(.plain)
                 .help("Insert [[WikiLink]] to connect another doc or course")
@@ -143,37 +154,61 @@ struct MarkdownNoteEditorView: View {
                     .foregroundStyle(isDirty ? .orange : .secondary)
 
                 Button {
+                    isShowingHistory = true
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .help("Version History & Restore")
+
+                Button {
                     store.toggleFavorite(item)
                 } label: {
                     Image(systemName: item.isFavorite ? "star.fill" : "star")
-                        .foregroundStyle(item.isFavorite ? .yellow : .secondary)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(AegisIconButtonStyle(tint: item.isFavorite ? .yellow : .secondary))
                 .help("Favorite Note")
 
                 Button {
                     exportAsMarkdownFile()
                 } label: {
                     Label("Export .md", systemImage: "square.and.arrow.up")
-                        .font(.callout)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .buttonStyle(AegisSecondaryButtonStyle())
+
+                Button(role: .destructive) {
+                    isConfirmingDelete = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(AegisIconButtonStyle(isDestructive: true))
+                .help("Delete Note")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, AegisDS.topBarHorizontal)
+        .frame(height: AegisDS.topBarHeight)
         .background(.bar)
+        .alert("Delete \"\(draftTitle.isEmpty ? item.title : draftTitle)\"?", isPresented: $isConfirmingDelete) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                isDirty = false
+                saveTask?.cancel()
+                store.delete(item)
+            }
+        } message: {
+            Text("This note will be permanently removed from your library.")
+        }
     }
 
     private func formatButton(_ label: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Color.secondary.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .frame(minWidth: AegisDS.buttonHeight)
+                .frame(height: AegisDS.buttonHeight)
+                .padding(.horizontal, 6)
+                .background(AegisDS.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
         }
         .buttonStyle(.plain)
         .help(help)
@@ -211,6 +246,40 @@ struct MarkdownNoteEditorView: View {
                     .padding(.vertical, 4)
                     .background(draftCategory.accentColor.opacity(0.15))
                     .foregroundStyle(draftCategory.accentColor)
+                    .clipShape(Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                Menu {
+                    Button {
+                        draftFolder = nil
+                        scheduleAutoSave()
+                    } label: {
+                        Label(draftFolder == nil ? "No Folder ✓" : "No Folder", systemImage: "tray")
+                    }
+                    if !store.allFolderNames.isEmpty {
+                        Divider()
+                        ForEach(store.allFolderNames, id: \.self) { folder in
+                            Button {
+                                draftFolder = folder
+                                scheduleAutoSave()
+                            } label: {
+                                Label(draftFolder == folder ? "\(folder) ✓" : folder, systemImage: "folder")
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder")
+                            .font(.caption2)
+                        Text(draftFolder ?? "No Folder")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.07))
+                    .foregroundStyle(.secondary)
                     .clipShape(Capsule())
                 }
                 .menuStyle(.borderlessButton)
@@ -513,6 +582,7 @@ struct MarkdownNoteEditorView: View {
         draftTitle = doc.title
         draftMarkdown = doc.notesMarkdown
         draftCategory = doc.category
+        draftFolder = doc.folderName
         draftTags = doc.tags
         isDirty = false
     }
@@ -553,6 +623,7 @@ struct MarkdownNoteEditorView: View {
         updated.title = cleanTitle.isEmpty ? "Untitled Note" : cleanTitle
         updated.notesMarkdown = draftMarkdown
         updated.category = draftCategory
+        updated.folderName = draftFolder
         updated.tags = draftTags
         store.update(updated)
         store.graphRevision += 1

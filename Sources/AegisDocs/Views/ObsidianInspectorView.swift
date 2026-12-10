@@ -242,11 +242,8 @@ struct ObsidianInspectorView: View {
                     store.openGraphTab()
                 } label: {
                     Label("Open Global Knowledge Graph", systemImage: "point.3.connected.trianglepath.dotted")
-                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(red: 0.56, green: 0.44, blue: 1.0))
-                .controlSize(.large)
+                .buttonStyle(AegisPrimaryButtonStyle(fullWidth: true))
             }
             .padding(.top, 8)
         }
@@ -264,10 +261,8 @@ struct ObsidianInspectorView: View {
                     store.autoLinkHighConfidenceSuggestions()
                 } label: {
                     Label("Auto-Link", systemImage: "sparkles")
-                        .font(.caption2.weight(.semibold))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(AegisSecondaryButtonStyle())
             }
 
             if snapshot.clusters.isEmpty {
@@ -351,10 +346,8 @@ struct ObsidianInspectorView: View {
                     store.isShowingMCPSetup = true
                 } label: {
                     Text("Setup")
-                        .font(.caption2.weight(.semibold))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(AegisSecondaryButtonStyle())
             }
 
             Text("Findings published by AI agents & MCP tools (AegisCeptor, AegisQuery, AegisGate, etc.) are automatically linked into clusters as reusable support docs.")

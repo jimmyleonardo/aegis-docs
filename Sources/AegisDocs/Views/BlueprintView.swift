@@ -12,6 +12,7 @@ struct BlueprintView: View {
     @State private var isShowingDocPicker: Bool = false
     @State private var docPickerQuery: String = ""
     @State private var copiedContext: Bool = false
+    @State private var isConfirmingDelete: Bool = false
 
     private let accentViolet = Color(red: 0.56, green: 0.44, blue: 1.0)
 
@@ -49,15 +50,28 @@ struct BlueprintView: View {
                     }
                 } label: {
                     Label(copiedContext ? "Copied AI Context!" : "Copy AI Build Context", systemImage: copiedContext ? "checkmark" : "sparkles")
-                        .font(.callout.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(copiedContext ? .green : accentViolet)
-                .controlSize(.large)
+                .buttonStyle(AegisPrimaryButtonStyle(tint: copiedContext ? .green : AegisDS.accent))
+
+                Button(role: .destructive) {
+                    isConfirmingDelete = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(AegisIconButtonStyle(isDestructive: true))
+                .help("Delete Blueprint")
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.horizontal, AegisDS.topBarHorizontal)
+            .frame(height: AegisDS.topBarHeight)
             .background(.bar)
+            .alert("Delete Blueprint \"\(liveBlueprint.title)\"?", isPresented: $isConfirmingDelete) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    store.deleteBlueprint(liveBlueprint)
+                }
+            } message: {
+                Text("Linked docs themselves will not be deleted, only this Blueprint.")
+            }
 
             Divider().opacity(0.5)
 
@@ -89,8 +103,7 @@ struct BlueprintView: View {
                             } label: {
                                 Label("Add Support Doc", systemImage: "plus")
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.regular)
+                            .buttonStyle(AegisSecondaryButtonStyle())
                             .popover(isPresented: $isShowingDocPicker, arrowEdge: .bottom) {
                                 supportDocPicker(blueprint: liveBlueprint, snapshot: snapshot)
                             }
@@ -142,10 +155,10 @@ struct BlueprintView: View {
                                             }
                                             .buttonStyle(.plain)
                                         }
-                                        .padding(11)
-                                        .background(Color.primary.opacity(0.045))
-                                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(isOutdated ? Color.red.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 1))
+                                        .padding(AegisDS.cardPadding)
+                                        .background(AegisDS.cardFill)
+                                        .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                                        .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(isOutdated ? Color.red.opacity(0.35) : AegisDS.cardBorder, lineWidth: 1))
                                         .contentShape(Rectangle())
                                         .onTapGesture {
                                             store.openNode(id: node.id)
@@ -207,8 +220,7 @@ struct BlueprintView: View {
                                 Button("Add") {
                                     addTask(to: liveBlueprint.id)
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.regular)
+                                .buttonStyle(AegisSecondaryButtonStyle())
                                 .disabled(newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             .padding(.horizontal, 12)
@@ -234,9 +246,9 @@ struct BlueprintView: View {
                             .onChange(of: draftNotes) { _, _ in saveBlueprint() }
                     }
                 }
-                .frame(maxWidth: 820, alignment: .leading)
-                .padding(28)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
