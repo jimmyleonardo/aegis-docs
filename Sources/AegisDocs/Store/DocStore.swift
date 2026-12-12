@@ -1969,6 +1969,36 @@ final class DocStore {
         }
     }
 
+    // MARK: - Repo Architecture Scanner (Archify-inspired Codebase Diagnosis)
+
+    func scanLocalRepoArchitecture() {
+        let panel = NSOpenPanel()
+        panel.title = "Select Local Repository to Scan & Diagnose"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let folderURL = panel.url else { return }
+
+        showToast("Scanning \(folderURL.lastPathComponent) architecture...")
+        Task.detached(priority: .userInitiated) {
+            let report = RepoArchitectureScannerService.scan(folderURL: folderURL)
+            let artifacts = RepoArchitectureScannerService.buildArtifacts(from: report)
+            await MainActor.run {
+                self.createFolder(named: "Architecture")
+                self.items.insert(artifacts.doc, at: 0)
+                self.save()
+                self.canvasBoards.append(artifacts.board)
+                self.activeCanvasID = artifacts.board.id
+                self.saveCanvasBoard()
+                self.blueprints.insert(artifacts.blueprint, at: 0)
+                self.saveBlueprints()
+                self.graphRevision += 1
+                self.openInTab(artifacts.doc)
+                self.showToast("Scanned \(report.modules.count) modules • Created Doc, Canvas & Blueprint")
+            }
+        }
+    }
+
     // MARK: - Clipboard & Toast
 
     func copyToClipboard(_ text: String, label: String = "Copied to clipboard") {

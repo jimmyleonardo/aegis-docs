@@ -65,6 +65,100 @@ struct GraphSnapshot {
         }
         return map
     }
+
+    /// Archify-style Upstream Reach: all nodes & edges this node depends on / links out to (BFS).
+    func upstreamReach(from nodeID: String, includeImplicit: Bool = false) -> (nodes: Set<String>, edges: Set<String>) {
+        guard nodesByID[nodeID] != nil else { return ([], []) }
+        var visited: Set<String> = [nodeID]
+        var traversedEdges: Set<String> = []
+        var queue: [String] = [nodeID]
+        var idx = 0
+        while idx < queue.count {
+            let current = queue[idx]
+            idx += 1
+            for edge in edges {
+                if !includeImplicit && edge.isImplicit { continue }
+                if edge.sourceID == current {
+                    traversedEdges.insert(edge.id)
+                    if !visited.contains(edge.targetID) {
+                        visited.insert(edge.targetID)
+                        queue.append(edge.targetID)
+                    }
+                }
+            }
+        }
+        return (visited, traversedEdges)
+    }
+
+    /// Archify-style Downstream Reach: all nodes & edges impacted by / referencing this node (BFS).
+    func downstreamReach(from nodeID: String, includeImplicit: Bool = false) -> (nodes: Set<String>, edges: Set<String>) {
+        guard nodesByID[nodeID] != nil else { return ([], []) }
+        var visited: Set<String> = [nodeID]
+        var traversedEdges: Set<String> = []
+        var queue: [String] = [nodeID]
+        var idx = 0
+        while idx < queue.count {
+            let current = queue[idx]
+            idx += 1
+            for edge in edges {
+                if !includeImplicit && edge.isImplicit { continue }
+                if edge.targetID == current {
+                    traversedEdges.insert(edge.id)
+                    if !visited.contains(edge.sourceID) {
+                        visited.insert(edge.sourceID)
+                        queue.append(edge.sourceID)
+                    }
+                }
+            }
+        }
+        return (visited, traversedEdges)
+    }
+
+    /// Archify-style Route Tracing: shortest undirected path between two nodes (returns ordered node path & edge IDs).
+    func shortestRoute(from sourceID: String, to targetID: String, includeImplicit: Bool = true) -> (nodes: [String], edges: Set<String>)? {
+        guard nodesByID[sourceID] != nil, nodesByID[targetID] != nil else { return nil }
+        if sourceID == targetID { return ([sourceID], []) }
+
+        var adjacency: [String: [(neighbor: String, edgeID: String)]] = [:]
+        for edge in edges {
+            if !includeImplicit && edge.isImplicit { continue }
+            adjacency[edge.sourceID, default: []].append((edge.targetID, edge.id))
+            adjacency[edge.targetID, default: []].append((edge.sourceID, edge.id))
+        }
+
+        var parent: [String: (prev: String, edgeID: String)] = [:]
+        var visited: Set<String> = [sourceID]
+        var queue: [String] = [sourceID]
+        var idx = 0
+
+        while idx < queue.count {
+            let curr = queue[idx]
+            idx += 1
+            if curr == targetID { break }
+            for (next, edgeID) in adjacency[curr] ?? [] {
+                if !visited.contains(next) {
+                    visited.insert(next)
+                    parent[next] = (curr, edgeID)
+                    queue.append(next)
+                }
+            }
+        }
+
+        guard parent[targetID] != nil else { return nil }
+        var pathNodes: [String] = []
+        var pathEdges: Set<String> = []
+        var cursor: String? = targetID
+        while let c = cursor {
+            pathNodes.append(c)
+            if let p = parent[c] {
+                pathEdges.insert(p.edgeID)
+                cursor = p.prev
+            } else {
+                cursor = nil
+            }
+        }
+        return (pathNodes.reversed(), pathEdges)
+    }
 }
 
 enum KnowledgeGraphEngine {

@@ -130,11 +130,26 @@ struct CanvasConnection: Identifiable, Codable, Hashable {
     }
 }
 
+struct CanvasStoryStep: Identifiable, Codable, Hashable {
+    var id: UUID
+    var cardID: UUID
+    var title: String
+    var caption: String
+
+    init(id: UUID = UUID(), cardID: UUID, title: String, caption: String = "") {
+        self.id = id
+        self.cardID = cardID
+        self.title = title
+        self.caption = caption
+    }
+}
+
 struct SpatialCanvasBoard: Identifiable, Codable, Hashable {
     var id: UUID
     var title: String
     var cards: [CanvasCard]
     var connections: [CanvasConnection]
+    var storySteps: [CanvasStoryStep]
     var updatedAt: Date
 
     init(
@@ -142,12 +157,28 @@ struct SpatialCanvasBoard: Identifiable, Codable, Hashable {
         title: String = "Architecture Canvas",
         cards: [CanvasCard] = [],
         connections: [CanvasConnection] = [],
+        storySteps: [CanvasStoryStep] = [],
         updatedAt: Date = Date()
     ) {
         self.id = id
         self.title = title
         self.cards = cards
         self.connections = connections
+        self.storySteps = storySteps
         self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, cards, connections, storySteps, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        cards = try c.decodeIfPresent([CanvasCard].self, forKey: .cards) ?? []
+        connections = try c.decodeIfPresent([CanvasConnection].self, forKey: .connections) ?? []
+        storySteps = try c.decodeIfPresent([CanvasStoryStep].self, forKey: .storySteps) ?? []
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 }

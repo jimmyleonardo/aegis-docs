@@ -1,5 +1,20 @@
 import SwiftUI
 
+enum GraphLayoutMode: String, CaseIterable, Identifiable {
+    case force = "Force"
+    case layered = "Layered"
+
+    var id: String { rawValue }
+}
+
+enum GraphTraceMode: Equatable {
+    case none
+    case upstream
+    case downstream
+    case pickingRouteTarget
+    case route(targetID: String)
+}
+
 @Observable
 @MainActor
 final class ForceGraphSimulation {
@@ -59,7 +74,81 @@ final class ForceGraphSimulation {
     func resetLayout(snapshot: GraphSnapshot) {
         bodies.removeAll()
         sync(with: snapshot)
+        prewarm(snapshot: snapshot, visibleIDs: Set(snapshot.nodes.map(\.id)), steps: 110)
+    }
+
+    /// Runs physics synchronously so the graph opens already calm, balanced, and rock-solid (zero initial bounce/flicker).
+    func prewarm(snapshot: GraphSnapshot, visibleIDs: Set<String>, steps: Int = 90) {
         alpha = 1.0
+        for _ in 0..<steps {
+            if alpha <= 0.012 { break }
+            step(snapshot: snapshot, visibleIDs: visibleIDs)
+        }
+        alpha = 0
+        for key in bodies.keys {
+            bodies[key]?.velocity = .zero
+        }
+    }
+
+    /// Archify-style Layered / Hierarchical Layout (left-to-right topological columns by dependency depth, zero overlap).
+    func applyLayeredLayout(snapshot: GraphSnapshot) {
+        alpha = 0
+        var inDegree: [String: Int] = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, 0) })
+        var outgoing: [String: [String]] = [:]
+        for edge in snapshot.edges where !edge.isImplicit {
+            outgoing[edge.sourceID, default: []].append(edge.targetID)
+            inDegree[edge.targetID, default: 0] += 1
+        }
+
+        // Assign layers via Kahn's BFS (handling cycles gracefully)
+        var layerOf: [String: Int] = [:]
+        var queue = snapshot.nodes.filter { (inDegree[$0.id] ?? 0) == 0 }.map(\.id)
+        if queue.isEmpty, let first = snapshot.nodes.first?.id {
+            queue = [first]
+        }
+        for id in queue { layerOf[id] = 0 }
+
+        var idx = 0
+        while idx < queue.count {
+            let cur = queue[idx]
+            idx += 1
+            let curLayer = layerOf[cur] ?? 0
+            for next in outgoing[cur] ?? [] {
+                let candidate = min(curLayer + 1, 7)
+                if layerOf[next] == nil || candidate > (layerOf[next] ?? 0) {
+                    layerOf[next] = candidate
+                    if !queue.contains(next) {
+                        queue.append(next)
+                    }
+                }
+            }
+        }
+
+        // Place any disconnected/cyclic leftovers by cluster index
+        for node in snapshot.nodes where layerOf[node.id] == nil {
+            let cIdx = snapshot.clusters.firstIndex(where: { $0.id == node.clusterID }) ?? 0
+            layerOf[node.id] = cIdx % 5
+        }
+
+        var columns: [Int: [KnowledgeNode]] = [:]
+        for node in snapshot.nodes {
+            columns[layerOf[node.id] ?? 0, default: []].append(node)
+        }
+
+        let sortedCols = columns.keys.sorted()
+        let colSpacing: CGFloat = 210
+        let rowSpacing: CGFloat = 78
+        let totalWidth = CGFloat(max(0, sortedCols.count - 1)) * colSpacing
+
+        for (cOffset, colKey) in sortedCols.enumerated() {
+            let nodesInCol = (columns[colKey] ?? []).sorted { $0.clusterID < $1.clusterID }
+            let colHeight = CGFloat(max(0, nodesInCol.count - 1)) * rowSpacing
+            let x = CGFloat(cOffset) * colSpacing - totalWidth / 2
+            for (rOffset, node) in nodesInCol.enumerated() {
+                let y = CGFloat(rOffset) * rowSpacing - colHeight / 2
+                bodies[node.id] = BodyState(position: CGPoint(x: x, y: y), velocity: .zero, isPinned: false)
+            }
+        }
     }
 
     func step(snapshot: GraphSnapshot, visibleIDs: Set<String>) {
@@ -124,25 +213,34 @@ final class ForceGraphSimulation {
             forces[node.id]!.y -= pos.y * centerGravity
         }
 
-        // 4. Integrate Velocity & Position
-        let damping: CGFloat = 0.78
-        let maxSpeed: CGFloat = 18
+        // 4. Integrate Velocity & Position (with deadzone to eliminate micro-jitter)
+        let damping: CGFloat = 0.72
+        let maxSpeed: CGFloat = 14
+        var maxMoved: CGFloat = 0
         for node in activeNodes {
             guard var state = bodies[node.id], !state.isPinned else { continue }
             let f = forces[node.id] ?? .zero
             state.velocity.x = (state.velocity.x + f.x * alpha) * damping
             state.velocity.y = (state.velocity.y + f.y * alpha) * damping
             let speed = hypot(state.velocity.x, state.velocity.y)
-            if speed > maxSpeed {
-                state.velocity.x = (state.velocity.x / speed) * maxSpeed
-                state.velocity.y = (state.velocity.y / speed) * maxSpeed
+            if speed < 0.12 {
+                state.velocity = .zero
+            } else {
+                if speed > maxSpeed {
+                    state.velocity.x = (state.velocity.x / speed) * maxSpeed
+                    state.velocity.y = (state.velocity.y / speed) * maxSpeed
+                }
+                state.position.x += state.velocity.x
+                state.position.y += state.velocity.y
+                maxMoved = max(maxMoved, speed)
             }
-            state.position.x += state.velocity.x
-            state.position.y += state.velocity.y
             bodies[node.id] = state
         }
 
-        alpha *= 0.985
+        alpha *= 0.965
+        if maxMoved < 0.15 && alpha < 0.15 {
+            alpha = 0
+        }
     }
 }
 
@@ -164,6 +262,8 @@ struct KnowledgeGraphView: View {
     @State private var draggingNodeID: String?
     @State private var activeClusterFilterID: String?
     @State private var localDepthMode: Int = 0 // 0 = Global, 1 = 1-Hop, 2 = 2-Hop
+    @State private var layoutMode: GraphLayoutMode = .force
+    @State private var traceMode: GraphTraceMode = .none
 
     // Obsidian-style settings panel (hidden by default for a clean, calm graph)
     @State private var isSettingsOpen: Bool = false
@@ -224,9 +324,36 @@ struct KnowledgeGraphView: View {
         return ids
     }
 
+    private var activeTraceResult: (nodes: Set<String>, edges: Set<String>, label: String)? {
+        guard let selID = selectedNodeID, let selNode = snapshot.nodesByID[selID] else { return nil }
+        switch traceMode {
+        case .none, .pickingRouteTarget:
+            return nil
+        case .upstream:
+            let r = snapshot.upstreamReach(from: selID, includeImplicit: false)
+            return (r.nodes, r.edges, "Upstream Reach from \(selNode.title) (\(r.nodes.count) docs)")
+        case .downstream:
+            let r = snapshot.downstreamReach(from: selID, includeImplicit: false)
+            return (r.nodes, r.edges, "Downstream Impact of \(selNode.title) (\(r.nodes.count) docs)")
+        case .route(let targetID):
+            if let r = snapshot.shortestRoute(from: selID, to: targetID, includeImplicit: true),
+               let targetNode = snapshot.nodesByID[targetID] {
+                return (Set(r.nodes), r.edges, "Route: \(selNode.title) → \(targetNode.title) (\(r.nodes.count - 1) hops)")
+            }
+            return nil
+        }
+    }
+
     private var highlightedNodeIDs: Set<String>? {
+        if let trace = activeTraceResult {
+            return trace.nodes
+        }
         guard let focus = hoveredNodeID ?? selectedNodeID else { return nil }
         return snapshot.connectedNodeIDs(around: focus, depth: 1, includeImplicit: store.graphIncludeSharedTags)
+    }
+
+    private var highlightedEdgeIDs: Set<String>? {
+        activeTraceResult?.edges
     }
 
     var body: some View {
@@ -235,6 +362,72 @@ struct KnowledgeGraphView: View {
                 title: "Knowledge Graph",
                 subtitle: "\(visibleNodeIDs.count) docs • \(snapshot.edges.count) links • \(snapshot.clusters.count) clusters"
             ) {
+                Button {
+                    layoutMode = (layoutMode == .force) ? .layered : .force
+                    if layoutMode == .layered {
+                        simulation.applyLayeredLayout(snapshot: snapshot)
+                        panOffset = .zero
+                    } else {
+                        simulation.resetLayout(snapshot: snapshot)
+                    }
+                } label: {
+                    Label(layoutMode == .force ? "Layered" : "Force", systemImage: layoutMode == .force ? "square.split.2x2" : "sparkles.rectangle.stack")
+                }
+                .buttonStyle(AegisSecondaryButtonStyle())
+                .help("Switch between Force-Directed and Layered Architecture Layout")
+
+                Menu {
+                    Button {
+                        let posMap = Dictionary(uniqueKeysWithValues: simulation.bodies.map { ($0.key, $0.value.position) })
+                        if InteractiveExporterService.exportGraphShareCardPNG(
+                            snapshot: snapshot,
+                            positions: posMap,
+                            highlightedNodeIDs: highlightedNodeIDs,
+                            highlightedEdgeIDs: highlightedEdgeIDs,
+                            traceTitle: activeTraceResult?.label,
+                            isDark: isDark
+                        ) {
+                            store.showToast("Exported 1200×630 Share Card PNG")
+                        }
+                    } label: {
+                        Label("Export Share Card (1200×630 PNG)", systemImage: "photo")
+                    }
+
+                    Button {
+                        let posMap = Dictionary(uniqueKeysWithValues: simulation.bodies.map { ($0.key, $0.value.position) })
+                        if InteractiveExporterService.exportGraphToInteractiveHTML(
+                            snapshot: snapshot,
+                            positions: posMap,
+                            highlightedNodeIDs: highlightedNodeIDs,
+                            traceSummary: activeTraceResult?.label
+                        ) {
+                            store.showToast("Exported Standalone Interactive HTML")
+                        }
+                    } label: {
+                        Label("Export Interactive HTML (Offline)", systemImage: "safari")
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Export")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: AegisDS.buttonHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: AegisDS.controlRadius)
+                            .fill(AegisDS.subtleFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AegisDS.controlRadius)
+                            .stroke(AegisDS.cardBorder, lineWidth: 1)
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
                 Button {
                     store.autoLinkHighConfidenceSuggestions()
                 } label: {
@@ -361,33 +554,36 @@ struct KnowledgeGraphView: View {
         }
     }
 
-    // MARK: - Interactive Canvas + Physics Loop
+    // MARK: - Interactive Canvas + Physics Loop (Zero-Flicker Reactive Canvas)
 
     private var graphCanvasLayer: some View {
         GeometryReader { geo in
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { _ in
-                let visible = visibleNodeIDs
-                let highlighted = highlightedNodeIDs
+            let visible = visibleNodeIDs
+            let highlighted = highlightedNodeIDs
 
-                Canvas { context, size in
-                    if showClusterHulls {
-                        drawClusterHulls(context: &context, size: size, visible: visible, highlighted: highlighted)
-                    }
-                    drawEdges(context: &context, size: size, visible: visible, highlighted: highlighted)
-                    drawNodes(context: &context, size: size, visible: visible, highlighted: highlighted)
+            Canvas(rendersAsynchronously: false) { context, size in
+                if showClusterHulls {
+                    drawClusterHulls(context: &context, size: size, visible: visible, highlighted: highlighted)
                 }
-                .onChange(of: geo.size) { _, newSize in
+                drawEdges(context: &context, size: size, visible: visible, highlighted: highlighted)
+                drawNodes(context: &context, size: size, visible: visible, highlighted: highlighted)
+            }
+            .drawingGroup()
+            .onChange(of: geo.size) { _, newSize in
+                if abs(canvasSize.width - newSize.width) > 1 || abs(canvasSize.height - newSize.height) > 1 {
                     canvasSize = newSize
                 }
-                .onAppear {
-                    canvasSize = geo.size
-                }
-                .task {
-                    while !Task.isCancelled {
+            }
+            .onAppear {
+                canvasSize = geo.size
+            }
+            .task {
+                while !Task.isCancelled {
+                    if simulation.alpha > 0.01 {
+                        simulation.step(snapshot: snapshot, visibleIDs: visibleNodeIDs)
                         try? await Task.sleep(for: .milliseconds(16))
-                        if simulation.alpha > 0.008 {
-                            simulation.step(snapshot: snapshot, visibleIDs: visibleNodeIDs)
-                        }
+                    } else {
+                        try? await Task.sleep(for: .milliseconds(120))
                     }
                 }
             }
@@ -395,9 +591,14 @@ struct KnowledgeGraphView: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
-                    hoveredNodeID = hitTestNode(at: location, in: geo.size)
+                    let hit = hitTestNode(at: location, in: geo.size)
+                    if hit != hoveredNodeID {
+                        hoveredNodeID = hit
+                    }
                 case .ended:
-                    hoveredNodeID = nil
+                    if hoveredNodeID != nil {
+                        hoveredNodeID = nil
+                    }
                 }
             }
             .gesture(
@@ -431,9 +632,15 @@ struct KnowledgeGraphView: View {
                             draggingNodeID = nil
                         } else if hypot(value.translation.width, value.translation.height) < 4 {
                             if let hit = hitTestNode(at: value.location, in: geo.size) {
-                                selectedNodeID = hit
+                                if traceMode == .pickingRouteTarget, let origin = selectedNodeID, hit != origin {
+                                    traceMode = .route(targetID: hit)
+                                } else {
+                                    selectedNodeID = hit
+                                    if case .route = traceMode { traceMode = .none }
+                                }
                             } else {
                                 selectedNodeID = nil
+                                traceMode = .none
                                 if localDepthMode > 0 { localDepthMode = 0 }
                             }
                         }
@@ -588,7 +795,12 @@ struct KnowledgeGraphView: View {
             let pA = worldToScreen(worldA, in: size)
             let pB = worldToScreen(worldB, in: size)
 
-            let isDirectlyFocused = (focusID != nil) && (edge.sourceID == focusID || edge.targetID == focusID)
+            let isDirectlyFocused: Bool
+            if let traceEdges = highlightedEdgeIDs {
+                isDirectlyFocused = traceEdges.contains(edge.id)
+            } else {
+                isDirectlyFocused = (focusID != nil) && (edge.sourceID == focusID || edge.targetID == focusID)
+            }
             let isDimmed = (highlighted != nil) && !isDirectlyFocused
 
             // Subtle quadratic Bezier curve so edges look organic & never overlap stiffly
@@ -674,7 +886,19 @@ struct KnowledgeGraphView: View {
         visible: Set<String>,
         highlighted: Set<String>?
     ) {
-        for node in snapshot.nodes where visible.contains(node.id) {
+        // Deterministic priority order so labels NEVER blink/swap between frames
+        let orderedNodes = snapshot.nodes
+            .filter { visible.contains($0.id) }
+            .sorted { a, b in
+                let aPrio = (a.id == selectedNodeID || a.id == hoveredNodeID) ? 3 : ((activeTraceResult?.nodes.contains(a.id) ?? false) ? 2 : 0)
+                let bPrio = (b.id == selectedNodeID || b.id == hoveredNodeID) ? 3 : ((activeTraceResult?.nodes.contains(b.id) ?? false) ? 2 : 0)
+                if aPrio != bPrio { return aPrio > bPrio }
+                if a.degree != b.degree { return a.degree > b.degree }
+                return a.id < b.id
+            }
+
+        var placedLabelRects: [CGRect] = []
+        for node in orderedNodes {
             guard let worldPos = simulation.bodies[node.id]?.position else { continue }
             let pos = worldToScreen(worldPos, in: size)
             let radius = nodeRadius(for: node) * zoomScale
@@ -722,23 +946,28 @@ struct KnowledgeGraphView: View {
                 lineWidth: isSelected || isHovered ? 2.0 : 1.0
             )
 
-            // Node title label (crisp pill on hover/select, clean text otherwise)
-            let shouldShowLabel = isSelected || isHovered || (!isDimmed && (zoomScale >= 0.68 || node.degree >= 4))
+            // Node title label with Archify-style collision avoidance (always shows hovered/selected/traced)
+            let isTraced = activeTraceResult?.nodes.contains(node.id) ?? false
+            let shouldShowLabel = isSelected || isHovered || isTraced || (!isDimmed && (zoomScale >= 0.65 || node.degree >= 3))
             if shouldShowLabel {
                 let shortTitle = node.title.count > 26 ? String(node.title.prefix(24)) + "…" : node.title
                 let labelPt = CGPoint(x: pos.x, y: pos.y + radius + 13)
+                let estW = CGFloat(shortTitle.count) * 6.5 + 16
+                let candidateRect = CGRect(x: labelPt.x - estW / 2, y: labelPt.y - 10, width: estW, height: 20)
+                let overlaps = !(isSelected || isHovered || isTraced) && placedLabelRects.contains(where: { $0.intersects(candidateRect) })
 
-                if isSelected || isHovered {
-                    let pillW = CGFloat(shortTitle.count) * 6.8 + 16
-                    let pillRect = CGRect(x: labelPt.x - pillW / 2, y: labelPt.y - 10, width: pillW, height: 20)
-                    context.fill(Path(roundedRect: pillRect, cornerRadius: 7), with: .color(panelBg.opacity(0.95)))
-                    context.stroke(Path(roundedRect: pillRect, cornerRadius: 7), with: .color(clusterColor.opacity(0.7)), lineWidth: 1)
+                if !overlaps {
+                    placedLabelRects.append(candidateRect)
+                    if isSelected || isHovered || isTraced {
+                        context.fill(Path(roundedRect: candidateRect, cornerRadius: 7), with: .color(panelBg.opacity(0.95)))
+                        context.stroke(Path(roundedRect: candidateRect, cornerRadius: 7), with: .color(clusterColor.opacity(0.7)), lineWidth: 1)
+                    }
+
+                    let label = Text(shortTitle)
+                        .font(.system(size: isSelected || isHovered ? 11.5 : 10.5, weight: isSelected || isHovered || isTraced ? .semibold : .medium))
+                        .foregroundStyle(fgPrimary.opacity(isSelected || isHovered || isTraced ? 0.98 : (isDimmed ? 0.14 : 0.82)))
+                    context.draw(label, at: labelPt, anchor: .center)
                 }
-
-                let label = Text(shortTitle)
-                    .font(.system(size: isSelected || isHovered ? 11.5 : 10.5, weight: isSelected || isHovered ? .semibold : .medium))
-                    .foregroundStyle(fgPrimary.opacity(isSelected || isHovered ? 0.98 : (isDimmed ? 0.14 : 0.82)))
-                context.draw(label, at: labelPt, anchor: .center)
             }
         }
     }
@@ -1046,6 +1275,46 @@ struct KnowledgeGraphView: View {
                     .foregroundStyle(fgSecondary)
             }
 
+            // Archify-style Trace Controls (Upstream / Downstream / Route)
+            HStack(spacing: 6) {
+                AegisFilterPillButton(
+                    title: "Upstream",
+                    isSelected: traceMode == .upstream
+                ) {
+                    traceMode = (traceMode == .upstream) ? .none : .upstream
+                }
+
+                AegisFilterPillButton(
+                    title: "Downstream",
+                    isSelected: traceMode == .downstream
+                ) {
+                    traceMode = (traceMode == .downstream) ? .none : .downstream
+                }
+
+                AegisFilterPillButton(
+                    title: traceMode == .pickingRouteTarget ? "Click target..." : "Route",
+                    isSelected: {
+                        if case .pickingRouteTarget = traceMode { return true }
+                        if case .route = traceMode { return true }
+                        return false
+                    }()
+                ) {
+                    if case .pickingRouteTarget = traceMode {
+                        traceMode = .none
+                    } else if case .route = traceMode {
+                        traceMode = .none
+                    } else {
+                        traceMode = .pickingRouteTarget
+                    }
+                }
+            }
+
+            if let trace = activeTraceResult {
+                Text(trace.label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AegisDS.accent)
+            }
+
             HStack(spacing: 8) {
                 Button {
                     store.openNode(id: node.id)
@@ -1070,8 +1339,8 @@ struct KnowledgeGraphView: View {
                 .buttonStyle(AegisSecondaryButtonStyle())
             }
         }
-        .padding(12)
-        .frame(maxWidth: 360)
+        .padding(14)
+        .frame(maxWidth: 400)
         .background(panelBg.opacity(0.96))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(panelBorder, lineWidth: 1))
@@ -1151,10 +1420,13 @@ struct KnowledgeGraphView: View {
 
     private func rebuildGraph(resetPositions: Bool) {
         snapshot = store.buildGraphSnapshot()
-        if resetPositions {
+        if layoutMode == .layered {
+            simulation.applyLayeredLayout(snapshot: snapshot)
+        } else if resetPositions {
             simulation.resetLayout(snapshot: snapshot)
         } else {
             simulation.sync(with: snapshot)
+            simulation.prewarm(snapshot: snapshot, visibleIDs: visibleNodeIDs, steps: 45)
         }
     }
 

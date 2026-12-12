@@ -34,6 +34,9 @@ struct AegisDocsApp: App {
                 Button("About AegisDocs") {
                     NotificationCenter.default.post(name: .aegisDocsOpenHelp, object: nil)
                 }
+                Button("Check for Updates...") {
+                    Task { await store.updater.checkForUpdates(silent: false) }
+                }
             }
 
             CommandGroup(replacing: .help) {

@@ -42,6 +42,7 @@ struct MainWorkspaceView: View {
     @State private var isSidebarVisible: Bool = true
     @State private var isInspectorVisible: Bool = false
     @State private var isShowingOnboarding: Bool = false
+    @State private var isShowingDiagramStudio: Bool = false
     @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
     @AppStorage("AegisDocs.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
 
@@ -199,6 +200,7 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $store.isShowingThemeSettings) { ThemeSettingsSheet() }
         .sheet(isPresented: $store.updater.isShowingUpdateSheet) { AppUpdateSheet() }
         .sheet(isPresented: $isShowingOnboarding) { OnboardingWizardSheet() }
+        .sheet(isPresented: $isShowingDiagramStudio) { DiagramStudioSheet() }
         .sheet(isPresented: $store.isPresentingNewItemSheet) {
             ItemEditorSheet(
                 existingItem: nil,
@@ -680,6 +682,16 @@ struct MainWorkspaceView: View {
                             Label("Learning Dashboard", systemImage: "square.grid.2x2")
                         }
                         Button {
+                            isShowingDiagramStudio = true
+                        } label: {
+                            Label("Visual Diagram Studio (10 Types)...", systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        Button {
+                            store.scanLocalRepoArchitecture()
+                        } label: {
+                            Label("Scan Repo → Architecture Map...", systemImage: "cpu.fill")
+                        }
+                        Button {
                             selectedSpace = .library
                             store.openPlaygroundTab()
                         } label: {
@@ -785,6 +797,60 @@ struct MainWorkspaceView: View {
 
     @ViewBuilder
     private var mainContentArea: some View {
+        VStack(spacing: 0) {
+            if store.updater.shouldShowBanner,
+               case .updateAvailable(let newVersion) = store.updater.status {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accentViolet)
+                    Text("AegisDocs v\(newVersion) is ready")
+                        .font(.system(size: 13, weight: .semibold))
+                    if let size = store.updater.latestRelease?.formattedSize {
+                        Text("(\(size))")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Release Notes") {
+                        store.updater.isShowingUpdateSheet = true
+                    }
+                    .buttonStyle(AegisSecondaryButtonStyle())
+
+                    Button {
+                        store.updater.isShowingUpdateSheet = true
+                        Task { await store.updater.downloadAndInstallInPlace() }
+                    } label: {
+                        Label(
+                            store.updater.canSelfUpdateInPlace ? "Install & Relaunch" : "Download DMG",
+                            systemImage: "arrow.down.circle.fill"
+                        )
+                    }
+                    .buttonStyle(AegisPrimaryButtonStyle())
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            store.updater.isBannerDismissed = true
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(AegisIconButtonStyle())
+                    .help("Dismiss Banner")
+                }
+                .padding(.horizontal, AegisDS.topBarHorizontal)
+                .padding(.vertical, 8)
+                .background(accentViolet.opacity(0.09))
+                Divider().opacity(0.55)
+            }
+
+            mainSpaceBody
+        }
+    }
+
+    @ViewBuilder
+    private var mainSpaceBody: some View {
         switch selectedSpace {
         case .graph:
             KnowledgeGraphView()

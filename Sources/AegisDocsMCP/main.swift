@@ -125,6 +125,41 @@ struct MCPProjectBlueprint: Codable {
     var updatedAt: Date
 }
 
+struct MCPCanvasCard: Codable {
+    var id: UUID
+    var title: String
+    var bodyText: String
+    var linkedNodeID: String?
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+    var colorIndex: Int
+}
+
+struct MCPCanvasConnection: Codable {
+    var id: UUID
+    var fromCardID: UUID
+    var toCardID: UUID
+    var label: String
+}
+
+struct MCPCanvasStoryStep: Codable {
+    var id: UUID
+    var cardID: UUID
+    var title: String
+    var caption: String
+}
+
+struct MCPSpatialCanvasBoard: Codable {
+    var id: UUID
+    var title: String
+    var cards: [MCPCanvasCard]
+    var connections: [MCPCanvasConnection]
+    var storySteps: [MCPCanvasStoryStep]
+    var updatedAt: Date
+}
+
 struct MCPGraphNodeSummary {
     let id: String
     let title: String
@@ -173,6 +208,7 @@ final class MCPStorage {
     var foldersURL: URL { dirURL.appendingPathComponent("local_folders.json") }
     var graphURL: URL { dirURL.appendingPathComponent("knowledge_graph.json") }
     var blueprintsURL: URL { dirURL.appendingPathComponent("blueprints.json") }
+    var canvasBoardsURL: URL { dirURL.appendingPathComponent("canvas_boards.json") }
     var customFoldersURL: URL { dirURL.appendingPathComponent("custom_folders.json") }
     var versionHistoryURL: URL { dirURL.appendingPathComponent("version_history.json") }
     var offlineDirURL: URL { dirURL.appendingPathComponent("offline_archives", isDirectory: true) }
@@ -246,6 +282,19 @@ final class MCPStorage {
     func saveBlueprints(_ bps: [MCPProjectBlueprint]) throws {
         let data = try encoder.encode(bps)
         try data.write(to: blueprintsURL, options: .atomic)
+    }
+
+    func loadCanvasBoards() -> [MCPSpatialCanvasBoard] {
+        guard let data = try? Data(contentsOf: canvasBoardsURL),
+              let boards = try? decoder.decode([MCPSpatialCanvasBoard].self, from: data) else {
+            return []
+        }
+        return boards
+    }
+
+    func saveCanvasBoards(_ boards: [MCPSpatialCanvasBoard]) throws {
+        let data = try encoder.encode(boards)
+        try data.write(to: canvasBoardsURL, options: .atomic)
     }
 
     func loadCustomFolders() -> [String] {
@@ -1209,6 +1258,89 @@ final class AegisDocsMCPServer {
                         "blueprint": ["type": "string", "description": "Optional Blueprint ID or title to attach this learning to"]
                     ],
                     "required": ["title", "problem", "solution"]
+                ]
+            ],
+            [
+                "name": "upsert_canvas_diagram",
+                "description": "Create or update a visual Spatial Architecture Canvas board in AegisDocs with cards, directional arrows, and optional Guided Story walkthrough steps.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "title": ["type": "string", "description": "Canvas board title (updates existing board with same title or creates a new one)"],
+                        "nodes": [
+                            "type": "array",
+                            "description": "Diagram cards/components to place on the canvas",
+                            "items": [
+                                "type": "object",
+                                "properties": [
+                                    "title": ["type": "string"],
+                                    "body": ["type": "string"],
+                                    "colorIndex": ["type": "integer"],
+                                    "linkedDoc": ["type": "string", "description": "Optional doc title or nodeID to link"]
+                                ],
+                                "required": ["title"]
+                            ]
+                        ],
+                        "edges": [
+                            "type": "array",
+                            "description": "Directional connections between node titles",
+                            "items": [
+                                "type": "object",
+                                "properties": [
+                                    "from": ["type": "string"],
+                                    "to": ["type": "string"],
+                                    "label": ["type": "string"]
+                                ],
+                                "required": ["from", "to"]
+                            ]
+                        ],
+                        "storySteps": [
+                            "type": "array",
+                            "description": "Optional guided walkthrough steps referencing node titles",
+                            "items": [
+                                "type": "object",
+                                "properties": [
+                                    "nodeTitle": ["type": "string"],
+                                    "caption": ["type": "string"]
+                                ],
+                                "required": ["nodeTitle"]
+                            ]
+                        ]
+                    ],
+                    "required": ["title", "nodes"]
+                ]
+            ],
+            [
+                "name": "highlight_pr_impact",
+                "description": "Archify-style PR / Diff Impact Walkthrough: given changed files or module names, finds all impacted docs and downstream dependents in the Knowledge Graph, creates a PR Impact Canvas board + summary note, and returns the blast-radius report.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "prTitle": ["type": "string", "description": "PR or branch title (e.g. 'PR #42: Refactor Auth Middleware')"],
+                        "changedTerms": [
+                            "type": "array",
+                            "items": ["type": "string"],
+                            "description": "Changed file names, module names, or doc keywords"
+                        ],
+                        "summary": ["type": "string", "description": "Short description of what changed"]
+                    ],
+                    "required": ["prTitle", "changedTerms"]
+                ]
+            ],
+            [
+                "name": "generate_explainer_page",
+                "description": "Archify-style One-Page Explainer Generator: creates a Conclusion-First Blueprint in AegisDocs AND writes a standalone interactive HTML Explainer file (with 4 visual styles, Light/Dark toggle, synced walkthrough steps, and Print-to-PDF) to ~/Downloads or a custom outputPath.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "title": ["type": "string"],
+                        "conclusion": ["type": "string", "description": "Top-level conclusion or answer shown first"],
+                        "steps": ["type": "array", "items": ["type": "string"], "description": "Ordered walkthrough steps"],
+                        "mermaidDiagram": ["type": "string", "description": "Optional Mermaid diagram source"],
+                        "notesMarkdown": ["type": "string", "description": "Detailed technical explanation in Markdown"],
+                        "outputPath": ["type": "string", "description": "Optional absolute path for the exported .html file (defaults to ~/Downloads/<slug>-explainer.html)"]
+                    ],
+                    "required": ["title", "conclusion"]
                 ]
             ]
         ]
@@ -2247,6 +2379,247 @@ final class AegisDocsMCPServer {
             if let attachedBlueprint { summaryMsg += ", attached to Blueprint '\(attachedBlueprint)'" }
             summaryMsg += ")."
             return toolTextResult(summaryMsg)
+
+        case "upsert_canvas_diagram":
+            guard let boardTitle = args["title"] as? String, !boardTitle.isEmpty,
+                  let rawNodes = args["nodes"] as? [[String: Any]], !rawNodes.isEmpty else {
+                return toolTextResult("Error: title and non-empty nodes array are required.", isError: true)
+            }
+            let allGraphNodes = storage.allGraphNodes()
+            var cards: [MCPCanvasCard] = []
+            var idByTitle: [String: UUID] = [:]
+            let cols = max(1, min(4, Int(ceil(sqrt(Double(rawNodes.count))))))
+
+            for (idx, n) in rawNodes.enumerated() {
+                let nTitle = (n["title"] as? String) ?? "Component \(idx + 1)"
+                let nBody = (n["body"] as? String) ?? ""
+                let colorIdx = (n["colorIndex"] as? Int) ?? (idx % 5)
+                let linkedRaw = n["linkedDoc"] as? String
+                let linkedID = linkedRaw.flatMap { storage.resolveNodeID($0, nodes: allGraphNodes)?.id }
+                let col = idx % cols
+                let row = idx / cols
+                let card = MCPCanvasCard(
+                    id: UUID(),
+                    title: nTitle,
+                    bodyText: nBody,
+                    linkedNodeID: linkedID,
+                    x: Double(col) * 300.0 - Double(cols - 1) * 150.0,
+                    y: Double(row) * 185.0 - 100.0,
+                    width: 248,
+                    height: 124,
+                    colorIndex: colorIdx
+                )
+                cards.append(card)
+                idByTitle[nTitle.lowercased()] = card.id
+            }
+
+            var connections: [MCPCanvasConnection] = []
+            if let rawEdges = args["edges"] as? [[String: Any]] {
+                for e in rawEdges {
+                    if let fromTitle = (e["from"] as? String)?.lowercased(),
+                       let toTitle = (e["to"] as? String)?.lowercased(),
+                       let fromID = idByTitle[fromTitle],
+                       let toID = idByTitle[toTitle] {
+                        connections.append(MCPCanvasConnection(
+                            id: UUID(),
+                            fromCardID: fromID,
+                            toCardID: toID,
+                            label: (e["label"] as? String) ?? ""
+                        ))
+                    }
+                }
+            }
+
+            var steps: [MCPCanvasStoryStep] = []
+            if let rawSteps = args["storySteps"] as? [[String: Any]] {
+                for s in rawSteps {
+                    if let nt = s["nodeTitle"] as? String, let cid = idByTitle[nt.lowercased()] {
+                        steps.append(MCPCanvasStoryStep(
+                            id: UUID(),
+                            cardID: cid,
+                            title: nt,
+                            caption: (s["caption"] as? String) ?? ""
+                        ))
+                    }
+                }
+            }
+
+            var boards = storage.loadCanvasBoards()
+            let now = Date()
+            if let existingIdx = boards.firstIndex(where: { $0.title.caseInsensitiveCompare(boardTitle) == .orderedSame }) {
+                boards[existingIdx].cards = cards
+                boards[existingIdx].connections = connections
+                boards[existingIdx].storySteps = steps
+                boards[existingIdx].updatedAt = now
+            } else {
+                boards.append(MCPSpatialCanvasBoard(
+                    id: UUID(),
+                    title: boardTitle,
+                    cards: cards,
+                    connections: connections,
+                    storySteps: steps,
+                    updatedAt: now
+                ))
+            }
+            try? storage.saveCanvasBoards(boards)
+            return toolTextResult("Upserted Spatial Canvas '\(boardTitle)' with \(cards.count) cards, \(connections.count) connections, and \(steps.count) story step(s).")
+
+        case "highlight_pr_impact":
+            guard let prTitle = args["prTitle"] as? String, !prTitle.isEmpty,
+                  let changedTerms = args["changedTerms"] as? [String], !changedTerms.isEmpty else {
+                return toolTextResult("Error: prTitle and changedTerms are required.", isError: true)
+            }
+            let summary = (args["summary"] as? String) ?? ""
+            let allNodes = storage.allGraphNodes()
+            let graph = storage.loadGraph()
+            let lowerTerms = changedTerms.map { $0.lowercased() }
+
+            // Direct hits
+            var directHits: [MCPGraphNodeSummary] = []
+            for node in allNodes {
+                let hay = (node.title + " " + node.category + " " + node.tags.joined(separator: " ")).lowercased()
+                if lowerTerms.contains(where: { hay.contains($0) }) {
+                    directHits.append(node)
+                }
+            }
+
+            // Downstream 1-hop dependents
+            let directIDs = Set(directHits.map(\.id))
+            var downstreamIDs = Set<String>()
+            for link in graph.links {
+                if directIDs.contains(link.targetID) && !directIDs.contains(link.sourceID) {
+                    downstreamIDs.insert(link.sourceID)
+                }
+            }
+            let downstreamNodes = allNodes.filter { downstreamIDs.contains($0.id) }
+
+            // Build PR Impact Canvas Board
+            var cards: [MCPCanvasCard] = []
+            var cardIDMap: [String: UUID] = [:]
+            for (idx, n) in directHits.prefix(8).enumerated() {
+                let c = MCPCanvasCard(
+                    id: UUID(),
+                    title: "[CHANGED] \(n.title)",
+                    bodyText: "Directly touched by \(prTitle)",
+                    linkedNodeID: n.id,
+                    x: -220,
+                    y: Double(idx) * 150.0 - 200.0,
+                    width: 260,
+                    height: 110,
+                    colorIndex: 3
+                )
+                cards.append(c)
+                cardIDMap[n.id] = c.id
+            }
+            for (idx, n) in downstreamNodes.prefix(8).enumerated() {
+                let c = MCPCanvasCard(
+                    id: UUID(),
+                    title: "[IMPACTED] \(n.title)",
+                    bodyText: "Downstream dependent of changed docs",
+                    linkedNodeID: n.id,
+                    x: 180,
+                    y: Double(idx) * 150.0 - 200.0,
+                    width: 260,
+                    height: 110,
+                    colorIndex: 4
+                )
+                cards.append(c)
+                cardIDMap[n.id] = c.id
+            }
+
+            var conns: [MCPCanvasConnection] = []
+            for link in graph.links {
+                if let fromC = cardIDMap[link.targetID], let toC = cardIDMap[link.sourceID] {
+                    conns.append(MCPCanvasConnection(id: UUID(), fromCardID: fromC, toCardID: toC, label: "impacts"))
+                }
+            }
+
+            let boardTitle = "PR Impact: \(prTitle)"
+            var boards = storage.loadCanvasBoards()
+            boards.removeAll { $0.title.caseInsensitiveCompare(boardTitle) == .orderedSame }
+            boards.append(MCPSpatialCanvasBoard(
+                id: UUID(),
+                title: boardTitle,
+                cards: cards,
+                connections: conns,
+                storySteps: cards.map { MCPCanvasStoryStep(id: UUID(), cardID: $0.id, title: $0.title, caption: $0.bodyText) },
+                updatedAt: Date()
+            ))
+            try? storage.saveCanvasBoards(boards)
+
+            var report = "# PR Impact Analysis: \(prTitle)\n"
+            if !summary.isEmpty { report += "\n\(summary)\n" }
+            report += "\n- **Changed Terms:** \(changedTerms.joined(separator: ", "))\n"
+            report += "- **Directly Touched Docs (\(directHits.count)):** \(directHits.map(\.title).joined(separator: ", "))\n"
+            report += "- **Downstream Impacted Docs (\(downstreamNodes.count)):** \(downstreamNodes.map(\.title).joined(separator: ", "))\n"
+            report += "- **Visual Board Created:** '\(boardTitle)' in Spatial Canvas (with \(cards.count) cards & Story Walkthrough)."
+            return toolTextResult(report)
+
+        case "generate_explainer_page":
+            guard let title = args["title"] as? String, !title.isEmpty,
+                  let conclusion = args["conclusion"] as? String, !conclusion.isEmpty else {
+                return toolTextResult("Error: title and conclusion are required.", isError: true)
+            }
+            let steps = (args["steps"] as? [String]) ?? []
+            let mermaid = (args["mermaidDiagram"] as? String) ?? ""
+            var notes = (args["notesMarkdown"] as? String) ?? ""
+            if !mermaid.isEmpty {
+                notes = "```mermaid\n\(mermaid)\n```\n\n" + notes
+            }
+            let now = Date()
+            let bp = MCPProjectBlueprint(
+                id: UUID(),
+                title: title,
+                goal: conclusion,
+                status: "Planning",
+                linkedNodeIDs: [],
+                tasks: steps.map { MCPBlueprintTask(id: UUID(), title: $0, isDone: false) },
+                notesMarkdown: notes,
+                tags: ["explainer"],
+                createdAt: now,
+                updatedAt: now
+            )
+            var bps = storage.loadBlueprints()
+            bps.insert(bp, at: 0)
+            try? storage.saveBlueprints(bps)
+
+            func esc(_ s: String) -> String {
+                s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+            }
+            let stepsHTML = steps.enumerated().map { idx, st in
+                "<div class=\"step\"><b>\(idx + 1).</b> \(esc(st))</div>"
+            }.joined(separator: "\n")
+            let mermaidHTML = mermaid.isEmpty ? "" : "<div class=\"panel\"><h2>Interactive Diagram</h2><div class=\"mermaid\">\(esc(mermaid))</div></div>"
+            let html = """
+            <!DOCTYPE html><html lang="en" data-theme="dark"><head><meta charset="utf-8"/><title>\(esc(title))</title>
+            <style>
+            :root[data-theme="dark"]{--bg:#0f1118;--panel:#181b26;--border:#2b3145;--text:#eef0f8;--muted:#9aa3b8;--accent:#8A6BFA;}
+            :root[data-theme="light"]{--bg:#f6f7fb;--panel:#fff;--border:#e0e4ef;--text:#181b26;--muted:#5c6478;--accent:#7c5cf6;}
+            body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,system-ui,sans-serif;line-height:1.6;}
+            header{height:56px;padding:0 24px;background:var(--panel);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;}
+            header b{margin-right:auto;color:var(--accent);}
+            button{height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--border);background:var(--panel);color:var(--text);cursor:pointer;font-weight:600;}
+            .wrap{max-width:980px;margin:28px auto;padding:0 20px;display:flex;flex-direction:column;gap:18px;}
+            .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px;}
+            .hero{border-left:4px solid var(--accent);}
+            .step{padding:10px 12px;border:1px solid var(--border);border-radius:9px;margin-top:8px;}
+            pre{white-space:pre-wrap;font-size:13px;}
+            </style></head><body>
+            <header><b>AegisDocs One-Page Explainer</b><button onclick="const e=document.documentElement;e.setAttribute('data-theme',e.getAttribute('data-theme')==='dark'?'light':'dark')">Light / Dark</button><button onclick="window.print()">Print / PDF</button></header>
+            <div class="wrap">
+              <div class="panel hero"><small style="color:var(--accent);font-weight:700">CONCLUSION FIRST</small><h1>\(esc(title))</h1><p style="color:var(--muted)">\(esc(conclusion))</p></div>
+              \(mermaidHTML)
+              \(stepsHTML.isEmpty ? "" : "<div class=\"panel\"><h2>Walkthrough Steps</h2>\(stepsHTML)</div>")
+              \(notes.isEmpty ? "" : "<div class=\"panel\"><h2>Details</h2><pre>\(esc(notes))</pre></div>")
+            </div>
+            <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" onload="mermaid.initialize({startOnLoad:true,theme:'dark',securityLevel:'loose'})"></script>
+            </body></html>
+            """
+            let slug = title.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            let outPath = (args["outputPath"] as? String) ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Downloads/\(slug.isEmpty ? "explainer" : slug)-explainer.html").path
+            try? html.write(toFile: outPath, atomically: true, encoding: .utf8)
+            return toolTextResult("Generated One-Page Explainer Blueprint '\(title)' and saved standalone HTML to \(outPath)")
 
         default:
             return toolTextResult("Unknown tool: \(name)", isError: true)

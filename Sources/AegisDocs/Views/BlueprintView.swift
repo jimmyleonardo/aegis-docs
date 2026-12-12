@@ -13,8 +13,10 @@ struct BlueprintView: View {
     @State private var docPickerQuery: String = ""
     @State private var copiedContext: Bool = false
     @State private var isConfirmingDelete: Bool = false
+    @State private var isExplainerMode: Bool = false
+    @State private var focusedExplainerNodeID: String? = nil
 
-    private let accentViolet = Color(red: 0.56, green: 0.44, blue: 1.0)
+    private var accentViolet: Color { AegisDS.accent }
 
     var body: some View {
         let liveBlueprint = store.blueprint(for: blueprint.id) ?? blueprint
@@ -39,6 +41,37 @@ struct BlueprintView: View {
                 .onChange(of: draftStatus) { _, _ in saveBlueprint() }
 
                 Spacer()
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isExplainerMode.toggle()
+                    }
+                } label: {
+                    Label(isExplainerMode ? "Edit Mode" : "Explainer View", systemImage: isExplainerMode ? "pencil" : "sparkles.rectangle.stack")
+                }
+                .buttonStyle(AegisSecondaryButtonStyle())
+                .help("Toggle Conclusion-First Interactive Explainer Layout")
+
+                Button {
+                    let linkedSummaries: [(String, String, String)] = liveBlueprint.linkedNodeIDs.compactMap { nid in
+                        guard let n = snapshot.nodesByID[nid] else { return nil }
+                        return (n.title, n.subtitle, n.kind.displayName)
+                    }
+                    let steps = liveBlueprint.tasks.map { ($0.title, $0.isDone) }
+                    if InteractiveExporterService.exportOnePageExplainerHTML(
+                        title: liveBlueprint.title,
+                        conclusion: liveBlueprint.goal,
+                        steps: steps,
+                        notesMarkdown: liveBlueprint.notesMarkdown,
+                        linkedDocs: linkedSummaries
+                    ) {
+                        store.showToast("Exported One-Page Explainer HTML")
+                    }
+                } label: {
+                    Label("Export Explainer", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(AegisSecondaryButtonStyle())
+                .help("Export standalone One-Page Explainer HTML (4 styles, Light/Dark, Print-to-PDF)")
 
                 Button {
                     let context = store.buildMarkdownContext(for: liveBlueprint)
@@ -75,6 +108,9 @@ struct BlueprintView: View {
 
             Divider().opacity(0.5)
 
+            if isExplainerMode {
+                explainerLayout(liveBlueprint: liveBlueprint, snapshot: snapshot, outdatedMap: outdatedMap)
+            } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     // Title & Goal
@@ -250,6 +286,7 @@ struct BlueprintView: View {
                 .padding(.vertical, 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            }
         }
         .background(Color(nsColor: .textBackgroundColor))
         .onAppear { loadFrom(liveBlueprint) }
@@ -302,6 +339,202 @@ struct BlueprintView: View {
         }
         .padding(12)
         .frame(width: 340)
+    }
+
+    private func explainerLayout(
+        liveBlueprint: ProjectBlueprint,
+        snapshot: GraphSnapshot,
+        outdatedMap: [String: String]
+    ) -> some View {
+        let linkedNodes: [KnowledgeNode] = liveBlueprint.linkedNodeIDs.compactMap { snapshot.nodesByID[$0] }
+        let linkedSet = Set(linkedNodes.map(\.id))
+        let linkedEdges = snapshot.edges.filter { !($0.isImplicit) && linkedSet.contains($0.sourceID) && linkedSet.contains($0.targetID) }
+        let progress = liveBlueprint.tasks.isEmpty ? 1.0 : Double(liveBlueprint.completedTasksCount) / Double(liveBlueprint.tasks.count)
+
+        return HSplitView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Conclusion-First Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: liveBlueprint.status.icon)
+                                .foregroundStyle(liveBlueprint.status.color)
+                            Text("CONCLUSION & GOAL")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(liveBlueprint.status.color)
+                            Spacer()
+                            Text("\(liveBlueprint.completedTasksCount)/\(liveBlueprint.tasks.count) tasks")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(liveBlueprint.title)
+                            .font(.title2.bold())
+                        if !liveBlueprint.goal.isEmpty {
+                            Text(liveBlueprint.goal)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: progress)
+                            .tint(AegisDS.accent)
+                    }
+                    .padding(18)
+                    .background(AegisDS.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.accent.opacity(0.32), lineWidth: 1))
+
+                    if !liveBlueprint.tasks.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("EXECUTION STEPS")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                            ForEach(Array(liveBlueprint.tasks.enumerated()), id: \.element.id) { idx, task in
+                                HStack(spacing: 10) {
+                                    Text("\(idx + 1)")
+                                        .font(.caption.monospaced().bold())
+                                        .frame(width: 24, height: 24)
+                                        .background(task.isDone ? Color.green.opacity(0.18) : AegisDS.accent.opacity(0.16))
+                                        .foregroundStyle(task.isDone ? .green : AegisDS.accent)
+                                        .clipShape(Circle())
+                                    Text(task.title)
+                                        .font(.callout)
+                                        .strikethrough(task.isDone)
+                                    Spacer()
+                                    Button {
+                                        store.toggleBlueprintTask(blueprintID: liveBlueprint.id, taskID: task.id)
+                                    } label: {
+                                        Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(task.isDone ? .green : .secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(10)
+                                .background(AegisDS.cardFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                            }
+                        }
+                    }
+
+                    if !draftNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("ARCHITECTURE EXPLAINER")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                            ObsidianMarkdownRenderer(markdown: draftNotes) { targetTitle in
+                                if let match = store.items.first(where: { $0.title.caseInsensitiveCompare(targetTitle) == .orderedSame }) {
+                                    store.openInTab(match)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(24)
+            }
+            .frame(minWidth: 420)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("Interactive Support Map", systemImage: "point.3.connected.trianglepath.dotted")
+                        .font(.callout.weight(.semibold))
+                    Spacer()
+                    Text("\(linkedNodes.count) docs • \(linkedEdges.count) links")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+
+                if linkedNodes.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "link.badge.plus")
+                            .font(.largeTitle)
+                            .foregroundStyle(.tertiary)
+                        Text("Attach support docs in Edit Mode to visualize their live architecture graph here.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    GeometryReader { geo in
+                        let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+                        let radius = min(geo.size.width, geo.size.height) * 0.34
+                        let posMap: [String: CGPoint] = Dictionary(uniqueKeysWithValues: linkedNodes.enumerated().map { idx, n in
+                            let angle = (CGFloat(idx) / CGFloat(max(1, linkedNodes.count))) * .pi * 2 - .pi / 2
+                            let pt = linkedNodes.count == 1
+                                ? center
+                                : CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+                            return (n.id, pt)
+                        })
+
+                        ZStack {
+                            Canvas { ctx, _ in
+                                for edge in linkedEdges {
+                                    guard let a = posMap[edge.sourceID], let b = posMap[edge.targetID] else { continue }
+                                    let isHi = focusedExplainerNodeID == nil || edge.sourceID == focusedExplainerNodeID || edge.targetID == focusedExplainerNodeID
+                                    var path = Path()
+                                    path.move(to: a)
+                                    path.addLine(to: b)
+                                    ctx.stroke(path, with: .color(edge.relation.color.opacity(isHi ? 0.8 : 0.16)), lineWidth: isHi ? 2 : 1)
+                                }
+                            }
+
+                            ForEach(linkedNodes) { node in
+                                if let pt = posMap[node.id] {
+                                    let isFocused = (focusedExplainerNodeID == node.id)
+                                    let isOutdated = outdatedMap[node.id] != nil
+                                    Button {
+                                        focusedExplainerNodeID = (focusedExplainerNodeID == node.id) ? nil : node.id
+                                    } label: {
+                                        VStack(spacing: 4) {
+                                            Image(systemName: node.kind.systemImage)
+                                                .font(.caption)
+                                                .foregroundStyle(isOutdated ? .red : AegisDS.accent)
+                                            Text(node.title)
+                                                .font(.caption2.weight(.semibold))
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.center)
+                                        }
+                                        .padding(8)
+                                        .frame(width: 118)
+                                        .background(isFocused ? AegisDS.accent.opacity(0.18) : Color(nsColor: .controlBackgroundColor))
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(isFocused ? AegisDS.accent : (isOutdated ? Color.red.opacity(0.5) : AegisDS.cardBorder), lineWidth: isFocused ? 1.8 : 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .position(pt)
+                                    .onTapGesture(count: 2) {
+                                        store.openNode(id: node.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .background(AegisDS.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+
+                    if let focusedID = focusedExplainerNodeID, let focusedNode = snapshot.nodesByID[focusedID] {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(focusedNode.title)
+                                    .font(.callout.weight(.semibold))
+                                Text(focusedNode.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Open Doc") {
+                                store.openNode(id: focusedNode.id)
+                            }
+                            .buttonStyle(AegisPrimaryButtonStyle())
+                        }
+                        .padding(12)
+                        .background(AegisDS.cardFill)
+                        .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                    }
+                }
+            }
+            .padding(20)
+            .frame(minWidth: 320, idealWidth: 380)
+        }
     }
 
     private func loadFrom(_ bp: ProjectBlueprint) {

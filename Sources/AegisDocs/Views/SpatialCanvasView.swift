@@ -15,6 +15,8 @@ struct SpatialCanvasView: View {
     @State private var isCreatingCanvas: Bool = false
     @State private var isRenamingCanvas: Bool = false
     @State private var canvasNameInput: String = ""
+    @State private var isStoryMode: Bool = false
+    @State private var storyStepIndex: Int = 0
 
     private var isDark: Bool { colorScheme == .dark }
     private var bgColor: Color {
@@ -94,6 +96,32 @@ struct SpatialCanvasView: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
 
+                if !board.cards.isEmpty {
+                    Button {
+                        if isStoryMode {
+                            isStoryMode = false
+                        } else {
+                            storyStepIndex = 0
+                            isStoryMode = true
+                            focusStoryCard(in: board, index: 0)
+                        }
+                    } label: {
+                        Label(isStoryMode ? "Exit Story" : "Story", systemImage: isStoryMode ? "stop.circle" : "play.circle")
+                    }
+                    .buttonStyle(AegisSecondaryButtonStyle())
+                    .help("Guided Step-by-Step Walkthrough Mode")
+
+                    Button {
+                        if InteractiveExporterService.exportCanvasToInteractiveHTML(board: board) {
+                            store.showToast("Exported Interactive Canvas HTML")
+                        }
+                    } label: {
+                        Label("Export HTML", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(AegisSecondaryButtonStyle())
+                    .help("Export standalone interactive HTML with Story Mode")
+                }
+
                 Button {
                     isShowingDocPicker.toggle()
                 } label: {
@@ -171,11 +199,50 @@ struct SpatialCanvasView: View {
                     }
                 }
 
-                // Bottom Zoom Bar (Identical to Knowledge Graph!)
+                // Bottom Zoom Bar + Guided Story Walkthrough HUD
                 VStack {
                     Spacer()
-                    HStack {
-                        if board.cards.isEmpty {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        if isStoryMode, !resolvedStorySteps(for: board).isEmpty {
+                            let steps = resolvedStorySteps(for: board)
+                            let safeIdx = min(max(0, storyStepIndex), steps.count - 1)
+                            let step = steps[safeIdx]
+                            HStack(spacing: 12) {
+                                Button {
+                                    storyStepIndex = (safeIdx - 1 + steps.count) % steps.count
+                                    focusStoryCard(in: board, index: storyStepIndex)
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                }
+                                .buttonStyle(AegisIconButtonStyle())
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Step \(safeIdx + 1) of \(steps.count) — \(step.title)")
+                                        .font(.callout.weight(.semibold))
+                                        .lineLimit(1)
+                                    if !step.caption.isEmpty {
+                                        Text(step.caption)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .frame(minWidth: 220, maxWidth: 420, alignment: .leading)
+
+                                Button {
+                                    storyStepIndex = (safeIdx + 1) % steps.count
+                                    focusStoryCard(in: board, index: storyStepIndex)
+                                } label: {
+                                    Label("Next", systemImage: "chevron.right")
+                                }
+                                .buttonStyle(AegisPrimaryButtonStyle())
+                            }
+                            .padding(10)
+                            .background(.regularMaterial)
+                            .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                            .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.accent.opacity(0.45), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+                        } else if board.cards.isEmpty {
                             Text("Click Add Card or Drop Doc to start mapping your architecture.")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -196,6 +263,29 @@ struct SpatialCanvasView: View {
                     .padding(16)
                 }
             }
+        }
+    }
+
+    private func resolvedStorySteps(for board: SpatialCanvasBoard) -> [CanvasStoryStep] {
+        if !board.storySteps.isEmpty { return board.storySteps }
+        return board.cards.enumerated().map { idx, card in
+            CanvasStoryStep(
+                cardID: card.id,
+                title: card.title,
+                caption: card.bodyText.isEmpty ? "Card #\(idx + 1) in \(board.title)" : card.bodyText
+            )
+        }
+    }
+
+    private func focusStoryCard(in board: SpatialCanvasBoard, index: Int) {
+        let steps = resolvedStorySteps(for: board)
+        guard steps.indices.contains(index) else { return }
+        let cardID = steps[index].cardID
+        guard let card = board.cards.first(where: { $0.id == cardID }) else { return }
+        selectedCardID = card.id
+        withAnimation(.easeInOut(duration: 0.35)) {
+            panOffset = CGSize(width: -CGFloat(card.x) * zoomScale, height: -CGFloat(card.y) * zoomScale)
+            dragStartPan = panOffset
         }
     }
 

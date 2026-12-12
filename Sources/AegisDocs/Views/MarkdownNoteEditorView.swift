@@ -36,6 +36,9 @@ struct MarkdownNoteEditorView: View {
     @State private var isDirty: Bool = false
     @State private var isConfirmingDelete: Bool = false
     @State private var isShowingHistory: Bool = false
+    @State private var draftSourceFile: String? = nil
+    @State private var draftGitCommit: String? = nil
+    @State private var gitFreshness: GitFreshnessStatus = .unpinned
     @FocusState private var isTitleFocused: Bool
 
     var body: some View {
@@ -346,6 +349,70 @@ struct MarkdownNoteEditorView: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
 
+                // Git-Pinned Source Citation & Freshness Badge (Archify-style)
+                Menu {
+                    Button {
+                        pinSourceFileFromPanel()
+                    } label: {
+                        Label(draftSourceFile == nil ? "Pin to Local Source File..." : "Change Pinned Source File...", systemImage: "pin")
+                    }
+                    if let path = draftSourceFile {
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                        } label: {
+                            Label("Reveal in Finder", systemImage: "folder")
+                        }
+                        Button {
+                            if let latest = GitFreshnessService.currentCommitHash(forFilePath: path) {
+                                draftGitCommit = latest
+                                gitFreshness = .fresh(commit: latest)
+                                scheduleAutoSave()
+                                store.showToast("Pinned to latest commit \(latest)")
+                            }
+                        } label: {
+                            Label("Mark Up to Date with Git", systemImage: "checkmark.circle")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            draftSourceFile = nil
+                            draftGitCommit = nil
+                            gitFreshness = .unpinned
+                            scheduleAutoSave()
+                        } label: {
+                            Label("Unpin Source File", systemImage: "pin.slash")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        switch gitFreshness {
+                        case .unpinned:
+                            Image(systemName: "pin")
+                                .font(.caption2)
+                            Text("Pin Code")
+                                .font(.caption.weight(.medium))
+                        case .fresh(let commit):
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.caption2)
+                            Text("\(URL(fileURLWithPath: draftSourceFile ?? "").lastPathComponent) @\(commit)")
+                                .font(.caption.monospaced().weight(.medium))
+                                .lineLimit(1)
+                        case .stale(let pinned, let latest):
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                            Text("Stale (\(pinned)→\(latest))")
+                                .font(.caption.monospaced().weight(.semibold))
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(gitBadgeColor.opacity(0.14))
+                    .foregroundStyle(gitBadgeColor)
+                    .clipShape(Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
                 // Inline Tags
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -400,6 +467,7 @@ struct MarkdownNoteEditorView: View {
             SlashCommand(id: "h1", trigger: "h1", title: "Heading 1", icon: "textformat.size.larger", template: "# "),
             SlashCommand(id: "h2", trigger: "h2", title: "Heading 2", icon: "textformat.size", template: "## "),
             SlashCommand(id: "code", trigger: "code", title: "Code Block", icon: "chevron.left.forwardslash.chevron.right", template: "```swift\n\n```\n"),
+            SlashCommand(id: "mermaid", trigger: "mermaid", title: "Mermaid Diagram", icon: "point.3.connected.trianglepath.dotted", template: "```mermaid\ngraph LR\n  Client[Client App] --> API[API Gateway]\n  API --> Cache[(Redis)]\n  API --> DB[(PostgreSQL)]\n```\n"),
             SlashCommand(id: "checklist", trigger: "checklist", title: "Checklist", icon: "checklist", template: "- [ ] "),
             SlashCommand(id: "callout", trigger: "callout", title: "Callout Note", icon: "info.circle", template: "> [!NOTE] "),
             SlashCommand(id: "table", trigger: "table", title: "Markdown Table", icon: "tablecells", template: "| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n"),
@@ -662,6 +730,28 @@ struct MarkdownNoteEditorView: View {
 
     // MARK: - Persistence Helpers
 
+    private var gitBadgeColor: Color {
+        switch gitFreshness {
+        case .unpinned: return .secondary
+        case .fresh: return .green
+        case .stale: return .orange
+        }
+    }
+
+    private func pinSourceFileFromPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Pin Source File for Git Freshness Tracking"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        draftSourceFile = url.path
+        let commit = GitFreshnessService.currentCommitHash(forFilePath: url.path) ?? "HEAD"
+        draftGitCommit = commit
+        gitFreshness = .fresh(commit: commit)
+        scheduleAutoSave()
+        store.showToast("Pinned to \(url.lastPathComponent) @\(commit)")
+    }
+
     private func loadFromItem(_ doc: DocItem) {
         draftTitle = doc.title
         draftMarkdown = doc.notesMarkdown
@@ -669,7 +759,17 @@ struct MarkdownNoteEditorView: View {
         draftFolder = doc.folderName
         draftStatus = doc.docStatus
         draftTags = doc.tags
+        draftSourceFile = doc.sourceFilePath
+        draftGitCommit = doc.sourceGitCommit
         isDirty = false
+        let file = doc.sourceFilePath
+        let commit = doc.sourceGitCommit
+        Task.detached(priority: .utility) {
+            let status = GitFreshnessService.evaluate(filePath: file, pinnedCommit: commit)
+            await MainActor.run {
+                gitFreshness = status
+            }
+        }
     }
 
     private func addInlineTag() {
@@ -711,6 +811,8 @@ struct MarkdownNoteEditorView: View {
         updated.folderName = draftFolder
         updated.docStatus = draftStatus
         updated.tags = draftTags
+        updated.sourceFilePath = draftSourceFile
+        updated.sourceGitCommit = draftGitCommit
         store.update(updated)
         store.graphRevision += 1
         isDirty = false
@@ -821,23 +923,27 @@ struct ObsidianMarkdownRenderer: View {
                 .textSelection(.enabled)
 
         case .codeBlock(_, let language, let code):
-            VStack(alignment: .leading, spacing: 4) {
-                if !language.isEmpty {
-                    Text(language.uppercased())
-                        .font(.caption2.monospaced().bold())
-                        .foregroundStyle(.secondary)
+            if language.lowercased() == "mermaid" {
+                MermaidDiagramBlockView(source: code)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !language.isEmpty {
+                        Text(language.uppercased())
+                            .font(.caption2.monospaced().bold())
+                            .foregroundStyle(.secondary)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Text(SyntaxHighlighter.highlight(code, language: language.isEmpty ? "swift" : language))
+                            .font(.system(size: 13, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(SyntaxHighlighter.highlight(code, language: language.isEmpty ? "swift" : language))
-                        .font(.system(size: 13, design: .monospaced))
-                        .textSelection(.enabled)
-                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.18), lineWidth: 1))
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.18), lineWidth: 1))
 
         case .image(_, let alt, let source):
             markdownImageView(alt: alt, source: source)
