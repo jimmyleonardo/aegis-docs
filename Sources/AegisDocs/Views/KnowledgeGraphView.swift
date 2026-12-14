@@ -1386,7 +1386,7 @@ struct KnowledgeGraphView: View {
                                 .frame(height: 30)
                                 .background(
                                     RoundedRectangle(cornerRadius: 7)
-                                        .fill(selected ? Color(red: 0.54, green: 0.42, blue: 0.98) : Color.primary.opacity(0.07))
+                                        .fill(selected ? AegisDS.accent : Color.primary.opacity(0.07))
                                 )
                         }
                         .buttonStyle(.plain)
@@ -1429,7 +1429,7 @@ struct KnowledgeGraphView: View {
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 34)
-                            .background(Color(red: 0.54, green: 0.42, blue: 0.98))
+                            .background(AegisDS.accent)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
@@ -1482,7 +1482,7 @@ struct KnowledgeGraphView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .tint(Color(red: 0.54, green: 0.42, blue: 0.98))
+                .tint(AegisDS.accent)
         }
     }
 
@@ -1496,7 +1496,7 @@ struct KnowledgeGraphView: View {
                 simulation.reheat(to: 0.6)
             }
             .controlSize(.small)
-            .tint(Color(red: 0.54, green: 0.42, blue: 0.98))
+            .tint(AegisDS.accent)
         }
     }
 
@@ -1660,7 +1660,7 @@ struct KnowledgeGraphView: View {
         VStack(spacing: 14) {
             Image(systemName: "point.3.connected.trianglepath.dotted")
                 .font(.system(size: 48))
-                .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+                .foregroundStyle(AegisDS.accent)
             Text("Your Knowledge Graph is Empty")
                 .font(.title3.bold())
                 .foregroundStyle(fgPrimary)
@@ -1776,7 +1776,7 @@ struct LinkDocsSheet: View {
                     )
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(AegisPrimaryButtonStyle())
                 .disabled(sourceID.isEmpty || targetID.isEmpty || sourceID == targetID)
             }
         }

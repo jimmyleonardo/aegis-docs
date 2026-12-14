@@ -40,7 +40,7 @@ struct NewLearningPathSheet: View {
                     store.addLearningPath(path)
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(AegisPrimaryButtonStyle())
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
@@ -58,10 +58,13 @@ struct NewLearningPathSheet: View {
                             Label(c.rawValue, systemImage: c.systemImage).tag(c)
                         }
                     }
-                    Picker("Level", selection: $level) {
-                        ForEach(levels, id: \.self) { Text($0).tag($0) }
+                    HStack(spacing: 6) {
+                        ForEach(levels, id: \.self) { lv in
+                            AegisFilterPillButton(title: lv, isSelected: level == lv) {
+                                level = lv
+                            }
+                        }
                     }
-                    .pickerStyle(.segmented)
                 }
 
                 Section("Step 1 (You can add more steps anytime)") {
@@ -147,7 +150,7 @@ struct AddLessonSheet: View {
                     }
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(AegisPrimaryButtonStyle())
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
             }

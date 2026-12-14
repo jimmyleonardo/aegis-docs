@@ -23,16 +23,13 @@ struct PlaygroundView: View {
                 Label("Code Playground", systemImage: "play.rectangle.fill")
                     .font(.headline)
 
-                Picker("Language", selection: $language) {
-                    Text("Swift").tag("swift")
-                    Text("JavaScript").tag("javascript")
-                    Text("Python 3").tag("python")
-                    Text("Bash").tag("bash")
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 320)
-                .onChange(of: language) { _, newLang in
-                    loadStarterTemplate(for: newLang)
+                HStack(spacing: 6) {
+                    ForEach([("Swift", "swift"), ("JavaScript", "javascript"), ("Python 3", "python"), ("Bash", "bash")], id: \.1) { item in
+                        AegisFilterPillButton(title: item.0, isSelected: language == item.1) {
+                            language = item.1
+                            loadStarterTemplate(for: item.1)
+                        }
+                    }
                 }
 
                 Spacer()
@@ -42,7 +39,7 @@ struct PlaygroundView: View {
                 } label: {
                     Label("Save as Snippet", systemImage: "square.and.arrow.down")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .controlSize(.large)
 
                 let availability = CodeRunnerService.availability(for: language)
@@ -58,7 +55,7 @@ struct PlaygroundView: View {
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AegisPrimaryButtonStyle())
                     .tint(.green)
                     .controlSize(.large)
                     .disabled(isRunning)
@@ -72,7 +69,7 @@ struct PlaygroundView: View {
                         } label: {
                             Label("Run Online", systemImage: "globe")
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AegisPrimaryButtonStyle())
                         .tint(.blue)
                         .controlSize(.large)
                     }

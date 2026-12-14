@@ -48,7 +48,7 @@ struct MCPSetupSheet: View {
                 Spacer()
 
                 Button("Done") { dismiss() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AegisPrimaryButtonStyle())
                     .controlSize(.large)
                     .keyboardShortcut(.cancelAction)
             }
@@ -86,7 +86,7 @@ struct MCPSetupSheet: View {
                 } label: {
                     Label("Connect All Detected", systemImage: "bolt.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(AegisPrimaryButtonStyle())
                 .tint(.purple)
                 .controlSize(.large)
 
@@ -97,7 +97,7 @@ struct MCPSetupSheet: View {
                     } label: {
                         Label("Remove All", systemImage: "trash")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(AegisSecondaryButtonStyle())
                     .tint(.red)
                     .controlSize(.large)
                 }
@@ -125,7 +125,7 @@ struct MCPSetupSheet: View {
                             } label: {
                                 Label("Copy Prompt", systemImage: "doc.on.doc")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(AegisSecondaryButtonStyle())
                             .controlSize(.regular)
                         }
 
@@ -153,7 +153,7 @@ struct MCPSetupSheet: View {
                                 } label: {
                                     Label("Copy JSON", systemImage: "doc.on.doc")
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(AegisSecondaryButtonStyle())
                                 .controlSize(.small)
                             }
 
@@ -251,7 +251,7 @@ struct MCPSetupSheet: View {
                     Label("Remove", systemImage: "trash")
                         .frame(minWidth: 96)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .tint(.red)
                 .controlSize(.large)
             } else {
@@ -266,7 +266,7 @@ struct MCPSetupSheet: View {
                     Label("Connect", systemImage: "link.badge.plus")
                         .frame(minWidth: 96)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(AegisPrimaryButtonStyle())
                 .tint(isDetected ? .purple : .secondary)
                 .controlSize(.large)
             }

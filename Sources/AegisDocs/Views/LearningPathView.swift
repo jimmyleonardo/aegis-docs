@@ -129,7 +129,7 @@ struct LearningPathView: View {
             } label: {
                 Image(systemName: "sidebar.left")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(AegisSecondaryButtonStyle())
             .controlSize(.large)
             .help(showStepsSidebar ? "Hide Steps List" : "Show Steps List")
 
@@ -138,7 +138,7 @@ struct LearningPathView: View {
             } label: {
                 Label("Add Step", systemImage: "plus.circle.fill")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(AegisPrimaryButtonStyle())
             .controlSize(.large)
             .help("Add a new lesson step")
 
@@ -292,7 +292,7 @@ struct LearningPathView: View {
                                 } label: {
                                     Label("Edit Step", systemImage: "pencil")
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(AegisSecondaryButtonStyle())
                                 .controlSize(.regular)
                             }
                             if !lesson.summary.isEmpty {
@@ -382,7 +382,7 @@ struct LearningPathView: View {
                     } label: {
                         Label("Previous", systemImage: "chevron.left")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(AegisSecondaryButtonStyle())
                     .controlSize(.large)
                     .disabled(currentIndex <= 0)
 
@@ -396,7 +396,7 @@ struct LearningPathView: View {
                             systemImage: lesson.needsReview ? "exclamationmark.triangle.fill" : "exclamationmark.triangle"
                         )
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(AegisSecondaryButtonStyle())
                     .tint(lesson.needsReview ? .orange : .secondary)
                     .controlSize(.large)
 
@@ -408,7 +408,7 @@ struct LearningPathView: View {
                             systemImage: lesson.isCompleted ? "checkmark.circle.fill" : "circle"
                         )
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AegisPrimaryButtonStyle())
                     .tint(lesson.isCompleted ? .green : .accentColor)
                     .controlSize(.large)
 
@@ -419,7 +419,7 @@ struct LearningPathView: View {
                     } label: {
                         Label("Next Step", systemImage: "chevron.right")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(AegisSecondaryButtonStyle())
                     .controlSize(.large)
                     .disabled(currentIndex >= sortedLessons.count - 1)
                 }
@@ -448,7 +448,7 @@ struct LearningPathView: View {
                         editableCode = lesson.codeExample
                         runResult = nil
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(AegisSecondaryButtonStyle())
                     .controlSize(.regular)
                 }
 
@@ -457,7 +457,7 @@ struct LearningPathView: View {
                 } label: {
                     Label(isEditingPlayground ? "Preview" : "Edit & Try", systemImage: isEditingPlayground ? "eye" : "pencil")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .controlSize(.regular)
 
                 switch availability {
@@ -472,7 +472,7 @@ struct LearningPathView: View {
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AegisPrimaryButtonStyle())
                     .tint(.green)
                     .controlSize(.regular)
                     .disabled(isRunningCode)
@@ -487,7 +487,7 @@ struct LearningPathView: View {
                             Label("Run Online", systemImage: "globe")
                                 .font(.subheadline.weight(.semibold))
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AegisPrimaryButtonStyle())
                         .tint(.blue)
                         .controlSize(.regular)
                     }
@@ -498,7 +498,7 @@ struct LearningPathView: View {
                         } label: {
                             Label("Install Tools", systemImage: "arrow.down.circle")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(AegisSecondaryButtonStyle())
                         .controlSize(.regular)
                     }
                 }
@@ -514,7 +514,7 @@ struct LearningPathView: View {
                 } label: {
                     Label(copiedCode ? "Copied!" : "Copy", systemImage: copiedCode ? "checkmark" : "doc.on.doc")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .controlSize(.regular)
             }
             .padding(.horizontal, 14)
@@ -671,7 +671,7 @@ struct LearningPathView: View {
                         store.updateLessonPersonalNotes(pathID: path.id, lessonID: lesson.id, notes: personalNotesDraft)
                         store.showToast("Saved personal notes")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AegisPrimaryButtonStyle())
                     .controlSize(.small)
                 }
             }

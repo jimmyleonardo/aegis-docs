@@ -146,7 +146,7 @@ struct ObsidianInspectorView: View {
                         Label("Full Graph", systemImage: "point.3.connected.trianglepath.dotted")
                             .font(.caption2.weight(.medium))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(AegisSecondaryButtonStyle())
                     .controlSize(.regular)
                 }
             }
@@ -184,7 +184,7 @@ struct ObsidianInspectorView: View {
                                     store.linkUnlinkedMention(mention)
                                 }
                                 .font(.caption2.weight(.semibold))
-                                .buttonStyle(.bordered)
+                                .buttonStyle(AegisSecondaryButtonStyle())
                                 .controlSize(.small)
                             }
                             .padding(7)
@@ -262,7 +262,7 @@ struct ObsidianInspectorView: View {
                                     note: suggestion.reason
                                 )
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(AegisSecondaryButtonStyle())
                             .controlSize(.mini)
                         }
                         .padding(7)
@@ -675,7 +675,7 @@ struct MiniLocalGraphView: View {
 
                     // Draw center node
                     if let cNode = centerNode {
-                        let color = snapshot.clustersByID[cNode.clusterID]?.color ?? Color(red: 0.56, green: 0.44, blue: 1.0)
+                        let color = snapshot.clustersByID[cNode.clusterID]?.color ?? AegisDS.accent
                         context.fill(
                             Path(ellipseIn: CGRect(x: centerPt.x - 13, y: centerPt.y - 13, width: 26, height: 26)),
                             with: .color(color.opacity(0.28))

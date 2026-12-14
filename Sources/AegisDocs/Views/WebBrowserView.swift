@@ -268,7 +268,7 @@ struct WebBrowserView: View {
                         Button("Open Offline Copy") {
                             session.loadOfflineArchive(data, baseURL: item.validURL)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AegisPrimaryButtonStyle())
                         .controlSize(.small)
                     }
                     Button("Retry") {
@@ -356,7 +356,7 @@ struct WebBrowserView: View {
                 }
                 .help(session.isLoading ? "Stop" : "Reload")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(AegisSecondaryButtonStyle())
             .controlSize(.regular)
 
             // Address Bar
@@ -393,7 +393,7 @@ struct WebBrowserView: View {
                 Label("Reader", systemImage: session.isReaderMode ? "doc.plaintext.fill" : "doc.plaintext")
                     .font(.subheadline.weight(.medium))
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(AegisSecondaryButtonStyle())
             .tint(session.isReaderMode ? .accentColor : .secondary)
             .controlSize(.large)
             .help("Toggle clean Reader Mode")
@@ -443,7 +443,7 @@ struct WebBrowserView: View {
                     Label("Notes", systemImage: "note.text")
                         .font(.subheadline.weight(.medium))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .tint(showNotesDrawer ? .accentColor : .secondary)
                 .controlSize(.large)
                 .help("Toggle Tutorial Notes")
@@ -456,7 +456,7 @@ struct WebBrowserView: View {
                     Label("Save Bookmark", systemImage: "bookmark.fill")
                         .font(.subheadline.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(AegisPrimaryButtonStyle())
                 .controlSize(.large)
                 .help("Save this tutorial page to your Library")
 
@@ -497,7 +497,7 @@ struct WebBrowserView: View {
                     .frame(width: 30, height: 30)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(AegisSecondaryButtonStyle())
             .controlSize(.regular)
             .help("Open in Safari / Default Browser")
         }

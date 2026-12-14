@@ -35,7 +35,7 @@ struct LearningDashboardView: View {
                     } label: {
                         Label("New Course", systemImage: "graduationcap.fill")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AegisPrimaryButtonStyle())
                     .controlSize(.large)
                 }
 
@@ -87,7 +87,7 @@ struct LearningDashboardView: View {
                             } label: {
                                 Label("Continue", systemImage: "arrow.right.circle.fill")
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(AegisPrimaryButtonStyle())
                             .controlSize(.large)
                         }
                         .padding(16)
@@ -112,7 +112,7 @@ struct LearningDashboardView: View {
                             } label: {
                                 Label("Connect MCP", systemImage: "cpu.fill")
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(AegisPrimaryButtonStyle())
                             .tint(.purple)
                             .controlSize(.large)
 
@@ -121,7 +121,7 @@ struct LearningDashboardView: View {
                             } label: {
                                 Label("Download Docs Packs", systemImage: "arrow.down.circle.fill")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(AegisSecondaryButtonStyle())
                             .controlSize(.large)
 
                             Button {
@@ -129,7 +129,7 @@ struct LearningDashboardView: View {
                             } label: {
                                 Label("Create Course Manually", systemImage: "plus.circle")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(AegisSecondaryButtonStyle())
                             .controlSize(.large)
                         }
                     }
@@ -157,7 +157,7 @@ struct LearningDashboardView: View {
                             } label: {
                                 Label("Copy AI Review Prompt", systemImage: "sparkles")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(AegisSecondaryButtonStyle())
                             .controlSize(.regular)
                         }
 
@@ -179,7 +179,7 @@ struct LearningDashboardView: View {
                                 Button("Open Step") {
                                     store.openLearningPathInTab(entry.path, lessonID: entry.lesson.id)
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(AegisSecondaryButtonStyle())
                                 .controlSize(.regular)
                             }
                             .padding(12)

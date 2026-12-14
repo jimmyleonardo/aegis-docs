@@ -30,15 +30,14 @@ struct BlueprintView: View {
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(accentViolet)
 
-                Picker("Status", selection: $draftStatus) {
+                HStack(spacing: 6) {
                     ForEach(BlueprintStatus.allCases) { st in
-                        Label(st.rawValue, systemImage: st.icon).tag(st)
+                        AegisFilterPillButton(title: st.rawValue, isSelected: draftStatus == st, tint: st.color) {
+                            draftStatus = st
+                            saveBlueprint()
+                        }
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 240)
-                .onChange(of: draftStatus) { _, _ in saveBlueprint() }
 
                 Spacer()
 

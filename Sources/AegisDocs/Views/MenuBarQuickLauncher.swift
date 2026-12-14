@@ -90,7 +90,7 @@ struct MenuBarQuickLauncher: View {
                 } label: {
                     Label("Open AegisDocs", systemImage: "macwindow")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(AegisPrimaryButtonStyle())
                 .controlSize(.small)
 
                 Spacer()

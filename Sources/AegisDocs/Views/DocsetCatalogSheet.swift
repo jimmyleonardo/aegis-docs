@@ -28,7 +28,7 @@ struct DocsetCatalogSheet: View {
                 }
                 Spacer()
                 Button("Done") { dismiss() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AegisPrimaryButtonStyle())
                     .controlSize(.large)
                     .keyboardShortcut(.cancelAction)
             }
@@ -58,7 +58,7 @@ struct DocsetCatalogSheet: View {
                 } label: {
                     Label("Link Local Folder", systemImage: "folder.badge.plus")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .controlSize(.large)
 
                 Button {
@@ -69,7 +69,7 @@ struct DocsetCatalogSheet: View {
                 } label: {
                     Label("Add Custom URL", systemImage: "plus.circle.fill")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .controlSize(.large)
             }
             .padding(.horizontal, 16)
@@ -96,7 +96,7 @@ struct DocsetCatalogSheet: View {
                                 } label: {
                                     Label("Unlink", systemImage: "trash")
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(AegisSecondaryButtonStyle())
                                 .tint(.red)
                                 .controlSize(.regular)
                             }
@@ -148,7 +148,7 @@ struct DocsetCatalogSheet: View {
                                     } label: {
                                         Label("Download", systemImage: "arrow.down.circle.fill")
                                     }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(AegisPrimaryButtonStyle())
                                     .controlSize(.large)
                                 }
                                 if installedCount > 0 {
@@ -157,7 +157,7 @@ struct DocsetCatalogSheet: View {
                                     } label: {
                                         Label("Remove", systemImage: "trash")
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(AegisSecondaryButtonStyle())
                                     .tint(.red)
                                     .controlSize(.large)
                                 }
@@ -190,7 +190,7 @@ struct DocsetCatalogSheet: View {
                 } label: {
                     Label("Clear All Cache", systemImage: "trash.fill")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AegisSecondaryButtonStyle())
                 .tint(.red)
                 .controlSize(.large)
             }

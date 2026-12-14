@@ -20,7 +20,7 @@ struct LocalDocReaderView: View {
             HStack(spacing: 12) {
                 Image(systemName: isMarkdownFile ? "doc.richtext" : "doc.text.fill")
                     .font(.title3)
-                    .foregroundStyle(isMarkdownFile ? Color(red: 0.56, green: 0.44, blue: 1.0) : .teal)
+                    .foregroundStyle(isMarkdownFile ? AegisDS.accent : .teal)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(fileURL.lastPathComponent)
                         .font(.headline)
@@ -33,14 +33,13 @@ struct LocalDocReaderView: View {
                 Spacer()
 
                 if isMarkdownFile {
-                    Picker("Mode", selection: $mode) {
+                    HStack(spacing: 4) {
                         ForEach(MarkdownEditorMode.allCases) { m in
-                            Label(m.rawValue, systemImage: m.icon).tag(m)
+                            AegisFilterPillButton(title: m.rawValue, isSelected: mode == m) {
+                                mode = m
+                            }
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 200)
 
                     Text(isDirty ? "Saving..." : "Saved")
                         .font(.caption2.monospaced())

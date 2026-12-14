@@ -440,7 +440,7 @@ struct SpatialCanvasView: View {
 
     private func drawConnections(context: inout GraphicsContext, size: CGSize, board: SpatialCanvasBoard) {
         let cardsByID = Dictionary(uniqueKeysWithValues: board.cards.map { ($0.id, $0) })
-        let strokeColor = Color(red: 0.56, green: 0.44, blue: 1.0).opacity(0.82)
+        let strokeColor = AegisDS.accent.opacity(0.82)
 
         for conn in board.connections {
             guard let fromCard = cardsByID[conn.fromCardID],

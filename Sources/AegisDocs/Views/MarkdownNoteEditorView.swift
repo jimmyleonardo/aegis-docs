@@ -136,14 +136,13 @@ struct MarkdownNoteEditorView: View {
 
     private var topToolbar: some View {
         HStack(spacing: 10) {
-            Picker("Mode", selection: $mode) {
+            HStack(spacing: 4) {
                 ForEach(MarkdownEditorMode.allCases) { m in
-                    Label(m.rawValue, systemImage: m.icon).tag(m)
+                    AegisFilterPillButton(title: m.rawValue, isSelected: mode == m) {
+                        mode = m
+                    }
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .frame(width: 210)
 
             Divider().frame(height: 18)
 
@@ -573,7 +572,7 @@ struct MarkdownNoteEditorView: View {
         return HStack(spacing: 8) {
             Label("Link:", systemImage: "link")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+                .foregroundStyle(AegisDS.accent)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -591,7 +590,7 @@ struct MarkdownNoteEditorView: View {
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
-                            .background(Color(red: 0.56, green: 0.44, blue: 1.0).opacity(0.14))
+                            .background(AegisDS.accent.opacity(0.14))
                             .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -629,7 +628,7 @@ struct MarkdownNoteEditorView: View {
         return HStack(spacing: 8) {
             Label("Insert:", systemImage: "sparkles")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+                .foregroundStyle(AegisDS.accent)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -1104,8 +1103,8 @@ struct ObsidianMarkdownRenderer: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Color(red: 0.56, green: 0.44, blue: 1.0).opacity(0.16))
-                            .foregroundStyle(Color(red: 0.56, green: 0.44, blue: 1.0))
+                            .background(AegisDS.accent.opacity(0.16))
+                            .foregroundStyle(AegisDS.accent)
                             .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)

@@ -66,12 +66,13 @@ struct ItemEditorSheet: View {
 
             Form {
                 Section("Basic Info") {
-                    Picker("Type", selection: $kind) {
+                    HStack(spacing: 6) {
                         ForEach(DocItemKind.allCases) { k in
-                            Label(k.displayName, systemImage: k.systemImage).tag(k)
+                            AegisFilterPillButton(title: k.shortLabel, isSelected: kind == k) {
+                                kind = k
+                            }
                         }
                     }
-                    .pickerStyle(.segmented)
 
                     TextField("Title (e.g., SwiftUI NavigationStack Guide)", text: $title)
                     TextField("Short Subtitle / Description", text: $subtitle)
@@ -102,7 +103,7 @@ struct ItemEditorSheet: View {
                         Button("Auto-Title") {
                             fetchPageTitle()
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(AegisSecondaryButtonStyle())
                         .disabled(urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
