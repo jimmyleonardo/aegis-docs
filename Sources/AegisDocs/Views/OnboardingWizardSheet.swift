@@ -105,9 +105,9 @@ struct OnboardingWizardSheet: View {
                 .frame(width: 72, height: 72)
 
             VStack(spacing: 6) {
-                Text("Your Second Brain & MCP Hub for macOS")
+                Text("Your Living Knowledge Library & MCP Hub")
                     .font(.title2.bold())
-                Text("Write interconnected Markdown notes, run code snippets, map architectures on 2D canvases, and share live context with AI agents via MCP.")
+                Text("Build a single Source of Truth where Markdown notes, Mermaid diagrams, 4-mode graphs, and 37 MCP tools continuously learn from each other.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -188,18 +188,18 @@ struct OnboardingWizardSheet: View {
                 )
                 featureTile(
                     icon: "point.3.connected.trianglepath.dotted",
-                    title: "Knowledge Graph",
-                    desc: "Interactive visual map of your docs automatically grouped into topic clusters via [[WikiLinks]], #tags, and semantic similarity."
+                    title: "4-Mode Knowledge Graph",
+                    desc: "Switch between Glass Cards, Radial Atlas, Orbital Rings, and Layered Columns — with Upstream/Downstream Reach & Route tracing."
                 )
                 featureTile(
                     icon: "compass.drawing",
-                    title: "Project Blueprints",
-                    desc: "Bundle related support docs, architecture notes, and build checklists for a feature, then 1-click Copy AI Build Context."
+                    title: "Blueprints & Explainers",
+                    desc: "Bundle support docs & checklists, toggle Conclusion-First Explainer View, or export standalone offline HTML explainers."
                 )
                 featureTile(
                     icon: "rectangle.3.group",
-                    title: "Architecture Canvas",
-                    desc: "Create multiple 2D boards to arrange free-form cards, drop docs from your Library, and connect system flows with arrows."
+                    title: "Canvas & Diagram Studio",
+                    desc: "Map systems across multiple 2D boards with Story Walkthroughs, or generate 10 interactive Mermaid diagram types in 1 click."
                 )
             }
         }
