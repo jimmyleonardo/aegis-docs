@@ -1287,74 +1287,155 @@ struct MainWorkspaceView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            LazyVStack(spacing: 8) {
-                ForEach(packs) { pack in
-                    let installed = store.isPackInstalled(pack)
-                    let count = store.installedCount(in: pack)
-                    HStack(spacing: 14) {
-                        Image(systemName: pack.category.systemImage)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(pack.category.accentColor)
-                            .frame(width: 38, height: 38)
-                            .background(pack.category.accentColor.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 8) {
-                                Text(pack.name)
-                                    .font(.system(size: 14, weight: .semibold))
-                                Text("\(pack.items.count) docs")
-                                    .font(.caption2.monospaced())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(AegisDS.subtleFill)
-                                    .foregroundStyle(.secondary)
-                                    .clipShape(Capsule())
-                                if installed {
-                                    Text("Installed")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.green.opacity(0.15))
-                                        .foregroundStyle(.green)
-                                        .clipShape(Capsule())
-                                } else if count > 0 {
-                                    Text("\(count)/\(pack.items.count)")
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.orange)
-                                }
-                            }
-                            Text(pack.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer()
-
-                        if installed {
-                            Button {
-                                store.uninstallPack(pack)
-                            } label: {
-                                Label("Remove", systemImage: "trash")
-                            }
-                            .buttonStyle(AegisSecondaryButtonStyle())
-                        } else {
-                            Button {
-                                store.installPack(pack)
-                            } label: {
-                                Label("Add Pack", systemImage: "plus")
-                            }
-                            .buttonStyle(AegisPrimaryButtonStyle())
-                        }
+            if isListView {
+                LazyVStack(spacing: 8) {
+                    ForEach(packs) { pack in
+                        docsPackListRow(pack)
                     }
-                    .padding(14)
-                    .background(AegisDS.cardFill)
-                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
-                    .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+                }
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: AegisDS.gridSpacing)], spacing: AegisDS.gridSpacing) {
+                    ForEach(packs) { pack in
+                        docsPackGridCard(pack)
+                    }
                 }
             }
         }
+    }
+
+    private func docsPackGridCard(_ pack: DocsetPack) -> some View {
+        let installed = store.isPackInstalled(pack)
+        let count = store.installedCount(in: pack)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: pack.category.systemImage)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(pack.category.accentColor)
+                    .frame(width: 36, height: 36)
+                    .background(pack.category.accentColor.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pack.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text("\(pack.items.count) docs")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                        if installed {
+                            Text("Installed")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.green.opacity(0.15))
+                                .foregroundStyle(.green)
+                                .clipShape(Capsule())
+                        } else if count > 0 {
+                            Text("\(count)/\(pack.items.count)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+                Spacer()
+            }
+
+            Text(pack.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .frame(minHeight: 30, alignment: .topLeading)
+
+            HStack {
+                Spacer()
+                if installed {
+                    Button {
+                        store.uninstallPack(pack)
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                    .buttonStyle(AegisSecondaryButtonStyle())
+                } else {
+                    Button {
+                        store.installPack(pack)
+                    } label: {
+                        Label("Add Pack", systemImage: "plus")
+                    }
+                    .buttonStyle(AegisPrimaryButtonStyle())
+                }
+            }
+        }
+        .padding(AegisDS.cardPadding)
+        .background(AegisDS.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+    }
+
+    private func docsPackListRow(_ pack: DocsetPack) -> some View {
+        let installed = store.isPackInstalled(pack)
+        let count = store.installedCount(in: pack)
+        return HStack(spacing: 14) {
+            Image(systemName: pack.category.systemImage)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(pack.category.accentColor)
+                .frame(width: 38, height: 38)
+                .background(pack.category.accentColor.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(pack.name)
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("\(pack.items.count) docs")
+                        .font(.caption2.monospaced())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(AegisDS.subtleFill)
+                        .foregroundStyle(.secondary)
+                        .clipShape(Capsule())
+                    if installed {
+                        Text("Installed")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.15))
+                            .foregroundStyle(.green)
+                            .clipShape(Capsule())
+                    } else if count > 0 {
+                        Text("\(count)/\(pack.items.count)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Text(pack.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if installed {
+                Button {
+                    store.uninstallPack(pack)
+                } label: {
+                    Label("Remove", systemImage: "trash")
+                }
+                .buttonStyle(AegisSecondaryButtonStyle())
+            } else {
+                Button {
+                    store.installPack(pack)
+                } label: {
+                    Label("Add Pack", systemImage: "plus")
+                }
+                .buttonStyle(AegisPrimaryButtonStyle())
+            }
+        }
+        .padding(14)
+        .background(AegisDS.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
     }
 
     private func libraryDocListRow(_ item: DocItem) -> some View {
