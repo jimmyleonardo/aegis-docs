@@ -2374,6 +2374,188 @@ final class DocStore {
         }
     }
 
+    // MARK: - Drag & Drop Anything (Files, Code, Images & URLs)
+
+    func handleDroppedURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let codeExts: Set<String> = ["swift", "ts", "tsx", "js", "jsx", "py", "go", "rs", "java", "kt", "sql", "sh", "json", "yaml", "yml", "c", "cpp", "h"]
+        let imgExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic"]
+        var importedCount = 0
+        var lastDoc: DocItem?
+
+        for url in urls {
+            if !url.isFileURL {
+                let raw = url.absoluteString
+                let doc = DocItem(
+                    title: url.host ?? raw,
+                    subtitle: raw,
+                    kind: .url,
+                    category: .web,
+                    urlString: raw,
+                    tags: ["bookmark", "dropped"]
+                )
+                items.insert(doc, at: 0)
+                lastDoc = doc
+                importedCount += 1
+                continue
+            }
+
+            let ext = url.pathExtension.lowercased()
+            let baseName = url.deletingPathExtension().lastPathComponent
+
+            if ext == "md" || ext == "markdown" || ext == "txt" {
+                let content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                let doc = DocItem(
+                    title: baseName,
+                    subtitle: "Imported from \(url.lastPathComponent)",
+                    kind: .note,
+                    category: .other,
+                    notesMarkdown: content,
+                    tags: ["imported"],
+                    sourceFilePath: url.path,
+                    sourceGitCommit: GitFreshnessService.currentCommitHash(forFilePath: url.path)
+                )
+                items.insert(doc, at: 0)
+                lastDoc = doc
+                importedCount += 1
+            } else if codeExts.contains(ext) {
+                let content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                let doc = DocItem(
+                    title: url.lastPathComponent,
+                    subtitle: "Pinned from \(url.deletingLastPathComponent().lastPathComponent)",
+                    kind: .snippet,
+                    category: .other,
+                    code: content,
+                    language: ext,
+                    tags: ["snippet", ext],
+                    sourceFilePath: url.path,
+                    sourceGitCommit: GitFreshnessService.currentCommitHash(forFilePath: url.path)
+                )
+                items.insert(doc, at: 0)
+                lastDoc = doc
+                importedCount += 1
+            } else if imgExts.contains(ext) {
+                let uniqueName = "\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)"
+                let dest = attachmentsDir.appendingPathComponent(uniqueName)
+                if (try? fileManager.copyItem(at: url, to: dest)) != nil {
+                    let doc = DocItem(
+                        title: baseName,
+                        subtitle: "Image Note",
+                        kind: .note,
+                        category: .other,
+                        notesMarkdown: "# \(baseName)\n\n![\(baseName)](attachment://\(uniqueName))\n",
+                        tags: ["image"]
+                    )
+                    items.insert(doc, at: 0)
+                    lastDoc = doc
+                    importedCount += 1
+                }
+            }
+        }
+
+        if importedCount > 0 {
+            save()
+            graphRevision += 1
+            if let lastDoc { openInTab(lastDoc) }
+            showToast("Imported \(importedCount) dropped item(s) into Library")
+        }
+    }
+
+    // MARK: - Export Everything (100% Portable Full Workspace Export — Zero Lock-In!)
+
+    func exportEverythingPortableFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Destination for Full Portable Export (Notes, Blueprints, Tasks/ICS, Canvases, Graph & Images)"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Export Everything Here"
+        guard panel.runModal() == .OK, let parentURL = panel.url else { return }
+
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        let rootDir = parentURL.appendingPathComponent("AegisDocs-Export-\(df.string(from: Date()))", isDirectory: true)
+
+        do {
+            try fileManager.createDirectory(at: rootDir, withIntermediateDirectories: true)
+
+            // 1. Notes & Snippets (.md organized by folder)
+            let notesDir = rootDir.appendingPathComponent("Notes", isDirectory: true)
+            try fileManager.createDirectory(at: notesDir, withIntermediateDirectories: true)
+            for item in items {
+                let subFolder = (item.folderName?.isEmpty == false) ? item.folderName! : item.category.rawValue
+                let targetDir = notesDir.appendingPathComponent(subFolder.replacingOccurrences(of: "/", with: "-"), isDirectory: true)
+                try fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                let safeName = item.title.replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression)
+                var body = "---\ntitle: \"\(item.title)\"\nkind: \(item.kind.rawValue)\ntags: [\(item.tags.joined(separator: ", "))]\n---\n\n# \(item.title)\n\n"
+                if let u = item.urlString, !u.isEmpty { body += "URL: \(u)\n\n" }
+                if !item.notesMarkdown.isEmpty { body += item.notesMarkdown + "\n\n" }
+                if !item.code.isEmpty { body += "```\(item.language)\n\(item.code)\n```\n" }
+                try body.write(to: targetDir.appendingPathComponent("\(safeName).md"), atomically: true, encoding: .utf8)
+            }
+
+            // 2. Blueprints (.md)
+            let bpDir = rootDir.appendingPathComponent("Blueprints", isDirectory: true)
+            try fileManager.createDirectory(at: bpDir, withIntermediateDirectories: true)
+            for bp in blueprints {
+                let safeName = bp.title.replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression)
+                let md = buildMarkdownContext(for: bp)
+                try md.write(to: bpDir.appendingPathComponent("\(safeName).md"), atomically: true, encoding: .utf8)
+            }
+
+            // 3. Planner (Tasks + Meetings as Markdown + standard .ics Calendar!)
+            let plannerDir = rootDir.appendingPathComponent("Planner", isDirectory: true)
+            try fileManager.createDirectory(at: plannerDir, withIntermediateDirectories: true)
+            var plannerMD = "# Tasks & Meetings\n\n## Tasks (\(tasks.count))\n"
+            for t in tasks {
+                plannerMD += "- [\(t.isDone ? "x" : " ")] **\(t.title)** (\(t.priority.rawValue))\(t.dueDate.map { " — Due: \($0.formatted())" } ?? "")\n"
+            }
+            plannerMD += "\n## Meetings (\(meetings.count))\n"
+            for m in meetings {
+                plannerMD += "- **\(m.title)** — \(m.startDate.formatted()) \(m.locationOrLink)\n"
+            }
+            try plannerMD.write(to: plannerDir.appendingPathComponent("tasks-and-meetings.md"), atomically: true, encoding: .utf8)
+
+            // Standard .ics export
+            let icsDF = DateFormatter()
+            icsDF.timeZone = TimeZone(identifier: "UTC")
+            icsDF.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+            var ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//AegisDocs//EN\r\n"
+            for m in meetings {
+                ics += "BEGIN:VEVENT\r\nUID:\(m.id.uuidString)@aegisdocs\r\nDTSTART:\(icsDF.string(from: m.startDate))\r\nDTEND:\(icsDF.string(from: m.endDate))\r\nSUMMARY:\(m.title)\r\nLOCATION:\(m.locationOrLink)\r\nEND:VEVENT\r\n"
+            }
+            for t in tasks where t.dueDate != nil {
+                let d = t.dueDate!
+                ics += "BEGIN:VEVENT\r\nUID:\(t.id.uuidString)@aegisdocs\r\nDTSTART:\(icsDF.string(from: d))\r\nDTEND:\(icsDF.string(from: d.addingTimeInterval(1800)))\r\nSUMMARY:[\(t.priority.rawValue)] \(t.title)\r\nEND:VEVENT\r\n"
+            }
+            ics += "END:VCALENDAR\r\n"
+            try ics.write(to: plannerDir.appendingPathComponent("calendar.ics"), atomically: true, encoding: .utf8)
+
+            // 4. Canvas Boards + Graph + Full JSON Backup + Attachments
+            let canvasDir = rootDir.appendingPathComponent("Canvas", isDirectory: true)
+            try fileManager.createDirectory(at: canvasDir, withIntermediateDirectories: true)
+            if let cData = try? encoder.encode(canvasBoards) {
+                try cData.write(to: canvasDir.appendingPathComponent("canvas_boards.json"))
+            }
+            let graphData = KnowledgeGraphStoreData(version: 1, links: knowledgeLinks, findings: mcpFindings)
+            if let gData = try? encoder.encode(graphData) {
+                try gData.write(to: rootDir.appendingPathComponent("knowledge_graph.json"))
+            }
+            if let libData = try? encoder.encode(items) {
+                try libData.write(to: rootDir.appendingPathComponent("aegisdocs-library-backup.json"))
+            }
+            let destAttach = rootDir.appendingPathComponent("attachments", isDirectory: true)
+            if fileManager.fileExists(atPath: attachmentsDir.path) {
+                try? fileManager.copyItem(at: attachmentsDir, to: destAttach)
+            }
+
+            NSWorkspace.shared.activateFileViewerSelecting([rootDir])
+            showToast("Exported everything to \(rootDir.lastPathComponent)")
+        } catch {
+            showToast("Export failed: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Reset Workspace (Start Fresh)
 
     func resetWorkspaceToEmpty() {

@@ -83,6 +83,9 @@ struct QuickSearchSheet: View {
             }),
             ("act-export-vault", "Export Obsidian / Git .md Vault", "Save all notes as .md files with YAML frontmatter", "folder.badge.gearshape", "Export", {
                 store.exportVaultToMarkdownFolder()
+            }),
+            ("act-export-everything", "Export Everything (Full Portable Folder)", "Export ALL Notes, Snippets, Blueprints, Tasks/ICS, Canvases, Graph & Images", "archivebox", "All Data", {
+                store.exportEverythingPortableFolder()
             })
         ]
 
@@ -227,78 +230,99 @@ struct QuickSearchSheet: View {
 
             Divider().opacity(0.55)
 
-            // Results List
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 3) {
-                        if list.isEmpty {
-                            VStack(spacing: 10) {
-                                Text("No matches for \"\(query)\"")
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                Button {
-                                    store.createInstantMarkdownNote(title: query)
-                                    dismiss()
-                                } label: {
-                                    Label("Create Note \"\(query)\"", systemImage: "plus")
-                                }
-                                .buttonStyle(AegisPrimaryButtonStyle())
-                            }
-                            .padding(.vertical, 36)
-                        } else {
-                            ForEach(Array(list.enumerated()), id: \.element.id) { idx, entry in
-                                let isSelected = (idx == selectedIndex)
-                                Button {
-                                    execute(entry)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: entry.icon)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundStyle(isSelected ? .white : entry.tint)
-                                            .frame(width: 24, height: 24)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 6)
-                                                    .fill(isSelected ? Color.white.opacity(0.18) : entry.tint.opacity(0.12))
-                                            )
-
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.title)
-                                                .font(.system(size: 13.5, weight: .medium))
-                                                .foregroundStyle(isSelected ? .white : .primary)
-                                                .lineLimit(1)
-                                            Text(entry.subtitle)
-                                                .font(.caption)
-                                                .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
-                                                .lineLimit(1)
-                                        }
-
-                                        Spacer()
-
-                                        Text(entry.badge)
-                                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(isSelected ? Color.white.opacity(0.2) : AegisDS.subtleFill)
-                                            .foregroundStyle(isSelected ? .white : .secondary)
-                                            .clipShape(RoundedRectangle(cornerRadius: 5))
+            // Split: Results List (Left) + Live Instant Preview & Copy (Right)
+            HStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 3) {
+                            if list.isEmpty {
+                                VStack(spacing: 10) {
+                                    Text("No matches for \"\(query)\"")
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                    Button {
+                                        store.createInstantMarkdownNote(title: query)
+                                        dismiss()
+                                    } label: {
+                                        Label("Create Note \"\(query)\"", systemImage: "plus")
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: AegisDS.controlRadius)
-                                            .fill(isSelected ? AegisDS.accent : Color.clear)
-                                    )
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(AegisPrimaryButtonStyle())
                                 }
-                                .buttonStyle(.plain)
-                                .id(idx)
+                                .padding(.vertical, 36)
+                            } else {
+                                ForEach(Array(list.enumerated()), id: \.element.id) { idx, entry in
+                                    let isSelected = (idx == selectedIndex)
+                                    Button {
+                                        execute(entry)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: entry.icon)
+                                                .font(.system(size: 13.5, weight: .medium))
+                                                .foregroundStyle(isSelected ? .white : entry.tint)
+                                                .frame(width: 22, height: 22)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 6)
+                                                        .fill(isSelected ? Color.white.opacity(0.18) : entry.tint.opacity(0.12))
+                                                )
+
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(entry.title)
+                                                    .font(.system(size: 13, weight: .medium))
+                                                    .foregroundStyle(isSelected ? .white : .primary)
+                                                    .lineLimit(1)
+                                                Text(entry.subtitle)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
+                                                    .lineLimit(1)
+                                            }
+
+                                            Spacer()
+
+                                            Text(entry.badge)
+                                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(isSelected ? Color.white.opacity(0.2) : AegisDS.subtleFill)
+                                                .foregroundStyle(isSelected ? .white : .secondary)
+                                                .clipShape(RoundedRectangle(cornerRadius: 5))
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: AegisDS.controlRadius)
+                                                .fill(isSelected ? AegisDS.accent : Color.clear)
+                                        )
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id(idx)
+                                }
                             }
                         }
+                        .padding(10)
                     }
-                    .padding(10)
+                    .onChange(of: selectedIndex) { _, newIdx in
+                        proxy.scrollTo(newIdx, anchor: .center)
+                    }
                 }
-                .onChange(of: selectedIndex) { _, newIdx in
-                    proxy.scrollTo(newIdx, anchor: .center)
+                .frame(width: 390)
+
+                Divider().opacity(0.45)
+
+                // Right Live Preview Pane with Instant ⌘C Copy
+                if list.indices.contains(selectedIndex) {
+                    previewPane(for: list[selectedIndex])
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                        Text("Select an item to preview or copy")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
 
@@ -306,7 +330,8 @@ struct QuickSearchSheet: View {
 
             HStack(spacing: 14) {
                 Text("↑↓ Navigate")
-                Text("↵ Select")
+                Text("↵ Open")
+                Text("⌘C Copy Content")
                 Text("ESC Close")
                 Spacer()
                 Text("AegisDocs Command Palette")
@@ -317,7 +342,7 @@ struct QuickSearchSheet: View {
             .padding(.vertical, 8)
             .background(.bar)
         }
-        .frame(width: 620, height: 470)
+        .frame(width: 780, height: 500)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             isSearchFocused = true
@@ -337,6 +362,94 @@ struct QuickSearchSheet: View {
         .onKeyPress(.escape) {
             dismiss()
             return .handled
+        }
+    }
+
+    @ViewBuilder
+    private func previewPane(for entry: PaletteEntry) -> some View {
+        let copyPayload = copyableText(for: entry)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: entry.icon)
+                    .foregroundStyle(entry.tint)
+                Text(entry.title)
+                    .font(.callout.weight(.bold))
+                    .lineLimit(2)
+                Spacer()
+            }
+
+            ScrollView {
+                Text(previewBody(for: entry))
+                    .font(.system(size: 12, design: isCodeEntry(entry) ? .monospaced : .default))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .background(AegisDS.cardFill)
+            .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+            .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+
+            HStack(spacing: 8) {
+                if let payload = copyPayload, !payload.isEmpty {
+                    Button {
+                        store.copyToClipboard(payload, label: "Copied '\(entry.title)'")
+                        dismiss()
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                    .buttonStyle(AegisSecondaryButtonStyle())
+                    .keyboardShortcut("c", modifiers: .command)
+                }
+                Spacer()
+                Button {
+                    execute(entry)
+                } label: {
+                    Label("Open", systemImage: "arrow.up.right.square")
+                }
+                .buttonStyle(AegisPrimaryButtonStyle())
+            }
+        }
+        .padding(16)
+    }
+
+    private func isCodeEntry(_ entry: PaletteEntry) -> Bool {
+        if case .doc(let item) = entry.kind { return item.kind == .snippet }
+        return false
+    }
+
+    private func copyableText(for entry: PaletteEntry) -> String? {
+        switch entry.kind {
+        case .doc(let item):
+            if item.kind == .snippet && !item.code.isEmpty { return item.code }
+            if item.kind == .url, let url = item.urlString { return url }
+            return item.notesMarkdown.isEmpty ? item.title : item.notesMarkdown
+        case .blueprint(let bp):
+            return store.buildMarkdownContext(for: bp)
+        case .localFile(let f):
+            return try? String(contentsOfFile: f.filePath, encoding: .utf8)
+        default:
+            return nil
+        }
+    }
+
+    private func previewBody(for entry: PaletteEntry) -> String {
+        switch entry.kind {
+        case .doc(let item):
+            if item.kind == .snippet && !item.code.isEmpty { return String(item.code.prefix(1200)) }
+            if !item.notesMarkdown.isEmpty { return String(item.notesMarkdown.prefix(1200)) }
+            return item.urlString ?? item.subtitle
+        case .blueprint(let bp):
+            let taskSummary = bp.tasks.prefix(8).map { "[\($0.isDone ? "x" : " ")] \($0.title)" }.joined(separator: "\n")
+            return "\(bp.goal)\n\n\(taskSummary)"
+        case .course(let path):
+            return "\(path.subtitle)\n\n" + path.lessons.prefix(8).map { "• \($0.title)" }.joined(separator: "\n")
+        case .localFile(let f):
+            return (try? String(contentsOfFile: f.filePath, encoding: .utf8)).map { String($0.prefix(1200)) } ?? f.relativePath
+        case .template(let tpl):
+            return String(tpl.markdownBody.prefix(900))
+        case .action:
+            return entry.subtitle
         }
     }
 

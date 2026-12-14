@@ -50,6 +50,7 @@ struct MainWorkspaceView: View {
     @State private var isShowingSettingsPopup: Bool = false
     @State private var isConfirmingWorkspaceReset: Bool = false
     @State private var isAILibrarianVisible: Bool = false
+    @State private var isDropTargeted: Bool = false
     @State private var aiLibrarian = AILibrarianService()
     @State private var autoPilotOrbs = AutoPilotOrbsService()
     @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
@@ -787,6 +788,47 @@ struct MainWorkspaceView: View {
             }
 
             mainSpaceBody
+        }
+        .overlay {
+            if isDropTargeted {
+                ZStack {
+                    accentViolet.opacity(0.12)
+                    VStack(spacing: 10) {
+                        Image(systemName: "tray.and.arrow.down.fill")
+                            .font(.system(size: 36))
+                            .foregroundStyle(accentViolet)
+                        Text("Drop Markdown, Code, Images, or URLs into AegisDocs")
+                            .font(.headline)
+                    }
+                    .padding(24)
+                    .background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(accentViolet, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL, .url], isTargeted: $isDropTargeted) { providers in
+            for provider in providers {
+                if provider.hasItemConformingToTypeIdentifier("public.file-url") {
+                    provider.loadItem(forTypeIdentifier: "public.file-url", options: nil) { item, _ in
+                        if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                            Task { @MainActor in store.handleDroppedURLs([url]) }
+                        } else if let url = item as? URL {
+                            Task { @MainActor in store.handleDroppedURLs([url]) }
+                        }
+                    }
+                } else if provider.hasItemConformingToTypeIdentifier("public.url") {
+                    provider.loadItem(forTypeIdentifier: "public.url", options: nil) { item, _ in
+                        if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                            Task { @MainActor in store.handleDroppedURLs([url]) }
+                        } else if let url = item as? URL {
+                            Task { @MainActor in store.handleDroppedURLs([url]) }
+                        }
+                    }
+                }
+            }
+            return true
         }
     }
 

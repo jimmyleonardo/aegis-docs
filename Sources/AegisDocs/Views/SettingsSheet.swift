@@ -605,6 +605,17 @@ struct SettingsSheet: View {
                 .font(.headline)
 
             settingsActionCard(
+                icon: "archivebox.fill",
+                color: .green,
+                title: "Export Everything (100% Portable Folder)",
+                subtitle: "Exports ALL Notes (.md), Snippets, Blueprints, Tasks & Calendar (.ics), Canvases, Graph JSON & Images.",
+                buttonTitle: "Export Everything",
+                isPrimary: true
+            ) {
+                store.exportEverythingPortableFolder()
+            }
+
+            settingsActionCard(
                 icon: "folder.badge.gearshape",
                 color: .blue,
                 title: "Export .md Vault Folder",
