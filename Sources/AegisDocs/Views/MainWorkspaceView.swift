@@ -43,6 +43,7 @@ struct MainWorkspaceView: View {
     @State private var isInspectorVisible: Bool = false
     @State private var isShowingOnboarding: Bool = false
     @State private var isShowingDiagramStudio: Bool = false
+    @State private var isConfirmingWorkspaceReset: Bool = false
     @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
     @AppStorage("AegisDocs.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
 
@@ -211,6 +212,17 @@ struct MainWorkspaceView: View {
         }
         .sheet(item: $store.editingItem) { item in
             ItemEditorSheet(existingItem: item)
+        }
+        .alert("Reset Workspace (Start Fresh)?", isPresented: $isConfirmingWorkspaceReset) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear Everything", role: .destructive) {
+                selectedFolderName = nil
+                libraryFilter = .all
+                selectedSpace = .library
+                store.resetWorkspaceToEmpty()
+            }
+        } message: {
+            Text("This will permanently remove all notes, snippets, courses, folders, links, blueprints, and canvas cards from your active storage (including iCloud Drive if enabled). Local .md files on disk will NOT be deleted.")
         }
         .alert("New Folder / Group", isPresented: $isCreatingFolder) {
             TextField("Folder name (e.g., Backend, Auth, iOS)", text: $newFolderNameInput)
@@ -745,6 +757,12 @@ struct MainWorkspaceView: View {
                             store.importLibraryJSON()
                         } label: {
                             Label("Import JSON Backup...", systemImage: "square.and.arrow.down")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            isConfirmingWorkspaceReset = true
+                        } label: {
+                            Label("Reset Workspace (Start Fresh)...", systemImage: "trash")
                         }
                     }
 

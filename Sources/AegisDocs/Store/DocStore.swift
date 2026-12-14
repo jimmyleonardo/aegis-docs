@@ -1969,6 +1969,39 @@ final class DocStore {
         }
     }
 
+    // MARK: - Reset Workspace (Start Fresh)
+
+    func resetWorkspaceToEmpty() {
+        items = []
+        learningPaths = []
+        localFolders = []
+        localFiles = []
+        customFolders = []
+        blueprints = []
+        knowledgeLinks = []
+        mcpFindings = []
+        versionHistory = [:]
+        openTabs = []
+        activeTabID = nil
+        secondaryTab = nil
+
+        let freshBoard = SpatialCanvasBoard(title: "Architecture Canvas")
+        canvasBoards = [freshBoard]
+        activeCanvasID = freshBoard.id
+
+        save()
+        saveLearningPaths()
+        saveLocalFolders()
+        saveCustomFolders()
+        saveBlueprints()
+        saveCanvasBoard()
+        saveKnowledgeGraph()
+        saveVersionHistory()
+
+        graphRevision += 1
+        showToast("Workspace cleared — ready for a fresh start!")
+    }
+
     // MARK: - Repo Architecture Scanner (Archify-inspired Codebase Diagnosis)
 
     func scanLocalRepoArchitecture() {
