@@ -1,10 +1,25 @@
 import SwiftUI
 
 enum GraphLayoutMode: String, CaseIterable, Identifiable {
-    case force = "Force"
+    case cards = "Cards"
+    case atlas = "Atlas"
+    case orbital = "Orbital"
     case layered = "Layered"
 
     var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .cards: return "rectangle.grid.2x2"
+        case .atlas: return "circle.dashed"
+        case .orbital: return "sparkles"
+        case .layered: return "square.split.2x2"
+        }
+    }
+
+    var usesGlassCards: Bool {
+        self == .cards || self == .layered
+    }
 }
 
 enum GraphTraceMode: Equatable {
@@ -90,7 +105,127 @@ final class ForceGraphSimulation {
         }
     }
 
-    /// Archify-style Layered / Hierarchical Layout (left-to-right topological columns by dependency depth, zero overlap).
+    /// 1. Heptabase / Linear Glass Node-Cards Layout: organized cluster sections in a clean 2D grid (zero overlap).
+    func applyCardsLayout(snapshot: GraphSnapshot) {
+        alpha = 0
+        let clusters = snapshot.clusters
+        guard !clusters.isEmpty else { return }
+
+        let sectionCols = min(3, max(1, Int(ceil(sqrt(Double(clusters.count))))))
+        let cardW: CGFloat = 196
+        let cardH: CGFloat = 68
+        let sectionGapX: CGFloat = 90
+        let sectionGapY: CGFloat = 95
+
+        // Precompute each cluster's inner grid size
+        struct Box { let cluster: KnowledgeCluster; let nodes: [KnowledgeNode]; let cols: Int; let rows: Int; let width: CGFloat; let height: CGFloat }
+        let boxes: [Box] = clusters.map { c in
+            let members = c.nodeIDs.compactMap { snapshot.nodesByID[$0] }.sorted { $0.degree > $1.degree }
+            let innerCols = members.count <= 3 ? 1 : 2
+            let innerRows = max(1, Int(ceil(Double(members.count) / Double(innerCols))))
+            let w = CGFloat(innerCols) * cardW
+            let h = CGFloat(innerRows) * cardH
+            return Box(cluster: c, nodes: members, cols: innerCols, rows: innerRows, width: w, height: h)
+        }
+
+        let sectionRows = Int(ceil(Double(boxes.count) / Double(sectionCols)))
+        var colWidths = Array(repeating: CGFloat(0), count: sectionCols)
+        var rowHeights = Array(repeating: CGFloat(0), count: sectionRows)
+        for (i, b) in boxes.enumerated() {
+            let c = i % sectionCols
+            let r = i / sectionCols
+            colWidths[c] = max(colWidths[c], b.width)
+            rowHeights[r] = max(rowHeights[r], b.height)
+        }
+
+        let totalW = colWidths.reduce(0, +) + CGFloat(max(0, sectionCols - 1)) * sectionGapX
+        let totalH = rowHeights.reduce(0, +) + CGFloat(max(0, sectionRows - 1)) * sectionGapY
+
+        var curY = -totalH / 2
+        for r in 0..<sectionRows {
+            var curX = -totalW / 2
+            for c in 0..<sectionCols {
+                let idx = r * sectionCols + c
+                if idx < boxes.count {
+                    let b = boxes[idx]
+                    let secCenterX = curX + colWidths[c] / 2
+                    let secCenterY = curY + rowHeights[r] / 2
+                    clusterCenters[b.cluster.id] = CGPoint(x: secCenterX, y: secCenterY)
+
+                    let startX = secCenterX - b.width / 2 + cardW / 2
+                    let startY = secCenterY - b.height / 2 + cardH / 2
+                    for (nIdx, node) in b.nodes.enumerated() {
+                        let nc = nIdx % b.cols
+                        let nr = nIdx / b.cols
+                        let pt = CGPoint(x: startX + CGFloat(nc) * cardW, y: startY + CGFloat(nr) * cardH)
+                        bodies[node.id] = BodyState(position: pt, velocity: .zero, isPinned: false)
+                    }
+                }
+                curX += colWidths[c] + sectionGapX
+            }
+            curY += rowHeights[r] + sectionGapY
+        }
+    }
+
+    /// 2. Archify Radial Star-Map (Circular Ring Atlas): nodes arranged evenly around a ring grouped by cluster.
+    func applyAtlasLayout(snapshot: GraphSnapshot) {
+        alpha = 0
+        var ordered: [KnowledgeNode] = []
+        for cluster in snapshot.clusters {
+            let members = cluster.nodeIDs.compactMap { snapshot.nodesByID[$0] }.sorted { $0.degree > $1.degree }
+            ordered.append(contentsOf: members)
+        }
+        guard !ordered.isEmpty else { return }
+
+        let count = ordered.count
+        let radius: CGFloat = max(210, min(420, CGFloat(count) * 10.5))
+        for (idx, node) in ordered.enumerated() {
+            let angle = (CGFloat(idx) / CGFloat(count)) * .pi * 2 - .pi / 2
+            let pt = CGPoint(x: cos(angle) * radius, y: sin(angle) * radius)
+            bodies[node.id] = BodyState(position: pt, velocity: .zero, isPinned: false)
+        }
+    }
+
+    /// 3. Orbital Constellation (Solar System Rings): each cluster has its top hub at center with concentric orbits.
+    func applyOrbitalLayout(snapshot: GraphSnapshot) {
+        alpha = 0
+        let clusters = snapshot.clusters
+        guard !clusters.isEmpty else { return }
+
+        let sysCount = clusters.count
+        let galaxyRadius: CGFloat = sysCount <= 1 ? 0 : max(240, CGFloat(sysCount) * 62)
+
+        for (cIdx, cluster) in clusters.enumerated() {
+            let sysAngle = (CGFloat(cIdx) / CGFloat(sysCount)) * .pi * 2 - .pi / 2
+            let sysCenter = CGPoint(x: cos(sysAngle) * galaxyRadius, y: sin(sysAngle) * galaxyRadius)
+            clusterCenters[cluster.id] = sysCenter
+
+            let members = cluster.nodeIDs.compactMap { snapshot.nodesByID[$0] }.sorted { $0.degree > $1.degree }
+            guard !members.isEmpty else { continue }
+
+            // Hub "sun" at center
+            bodies[members[0].id] = BodyState(position: sysCenter, velocity: .zero, isPinned: false)
+
+            // Remaining nodes on 1 or 2 concentric rings
+            let satellites = Array(members.dropFirst())
+            let innerCap = min(6, satellites.count)
+            let innerRing = Array(satellites.prefix(innerCap))
+            let outerRing = Array(satellites.dropFirst(innerCap))
+
+            for (i, n) in innerRing.enumerated() {
+                let a = (CGFloat(i) / CGFloat(max(1, innerRing.count))) * .pi * 2 - .pi / 2
+                let r: CGFloat = 78
+                bodies[n.id] = BodyState(position: CGPoint(x: sysCenter.x + cos(a) * r, y: sysCenter.y + sin(a) * r), velocity: .zero, isPinned: false)
+            }
+            for (i, n) in outerRing.enumerated() {
+                let a = (CGFloat(i) / CGFloat(max(1, outerRing.count))) * .pi * 2 - .pi / 4
+                let r: CGFloat = 138
+                bodies[n.id] = BodyState(position: CGPoint(x: sysCenter.x + cos(a) * r, y: sysCenter.y + sin(a) * r), velocity: .zero, isPinned: false)
+            }
+        }
+    }
+
+    /// 4. Archify-style Layered / Hierarchical Layout (left-to-right topological columns by dependency depth, zero overlap).
     func applyLayeredLayout(snapshot: GraphSnapshot) {
         alpha = 0
         var inDegree: [String: Int] = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, 0) })
@@ -136,8 +271,8 @@ final class ForceGraphSimulation {
         }
 
         let sortedCols = columns.keys.sorted()
-        let colSpacing: CGFloat = 210
-        let rowSpacing: CGFloat = 78
+        let colSpacing: CGFloat = 250
+        let rowSpacing: CGFloat = 74
         let totalWidth = CGFloat(max(0, sortedCols.count - 1)) * colSpacing
 
         for (cOffset, colKey) in sortedCols.enumerated() {
@@ -262,7 +397,7 @@ struct KnowledgeGraphView: View {
     @State private var draggingNodeID: String?
     @State private var activeClusterFilterID: String?
     @State private var localDepthMode: Int = 0 // 0 = Global, 1 = 1-Hop, 2 = 2-Hop
-    @State private var layoutMode: GraphLayoutMode = .force
+    @State private var layoutMode: GraphLayoutMode = .cards
     @State private var traceMode: GraphTraceMode = .none
 
     // Obsidian-style settings panel (hidden by default for a clean, calm graph)
@@ -362,19 +497,18 @@ struct KnowledgeGraphView: View {
                 title: "Knowledge Graph",
                 subtitle: "\(visibleNodeIDs.count) docs • \(snapshot.edges.count) links • \(snapshot.clusters.count) clusters"
             ) {
-                Button {
-                    layoutMode = (layoutMode == .force) ? .layered : .force
-                    if layoutMode == .layered {
-                        simulation.applyLayeredLayout(snapshot: snapshot)
-                        panOffset = .zero
-                    } else {
-                        simulation.resetLayout(snapshot: snapshot)
+                // 4-Mode Visual Style Switcher (Cards / Atlas / Orbital / Layered)
+                HStack(spacing: 4) {
+                    ForEach(GraphLayoutMode.allCases) { mode in
+                        AegisFilterPillButton(
+                            title: mode.rawValue,
+                            isSelected: layoutMode == mode
+                        ) {
+                            layoutMode = mode
+                            applyCurrentLayout(resetCamera: true)
+                        }
                     }
-                } label: {
-                    Label(layoutMode == .force ? "Layered" : "Force", systemImage: layoutMode == .force ? "square.split.2x2" : "sparkles.rectangle.stack")
                 }
-                .buttonStyle(AegisSecondaryButtonStyle())
-                .help("Switch between Force-Directed and Layered Architecture Layout")
 
                 Menu {
                     Button {
@@ -683,9 +817,18 @@ struct KnowledgeGraphView: View {
         for node in snapshot.nodes.reversed() where visible.contains(node.id) {
             guard let worldPos = simulation.bodies[node.id]?.position else { continue }
             let screenPos = worldToScreen(worldPos, in: size)
-            let radius = nodeRadius(for: node) * zoomScale + 6
-            if hypot(screenPoint.x - screenPos.x, screenPoint.y - screenPos.y) <= radius {
-                return node.id
+            if layoutMode.usesGlassCards {
+                let w = 166 * zoomScale
+                let h = 46 * zoomScale
+                let rect = CGRect(x: screenPos.x - w / 2, y: screenPos.y - h / 2, width: w, height: h)
+                if rect.contains(screenPoint) {
+                    return node.id
+                }
+            } else {
+                let radius = nodeRadius(for: node) * zoomScale + 7
+                if hypot(screenPoint.x - screenPos.x, screenPoint.y - screenPos.y) <= radius {
+                    return node.id
+                }
             }
         }
         return nil
@@ -722,6 +865,20 @@ struct KnowledgeGraphView: View {
         visible: Set<String>,
         highlighted: Set<String>?
     ) {
+        if layoutMode == .atlas {
+            // Subtle outer ring guide for Radial Star-Map Atlas
+            let center = worldToScreen(.zero, in: size)
+            let count = max(1, snapshot.nodes.count)
+            let ringR = max(210, min(420, CGFloat(count) * 10.5)) * zoomScale
+            let ringRect = CGRect(x: center.x - ringR, y: center.y - ringR, width: ringR * 2, height: ringR * 2)
+            context.stroke(
+                Path(ellipseIn: ringRect),
+                with: .color(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)),
+                lineWidth: 1.2
+            )
+            return
+        }
+
         for cluster in snapshot.clusters {
             let memberPositions: [CGPoint] = cluster.nodeIDs.compactMap { id in
                 guard visible.contains(id), let pos = simulation.bodies[id]?.position else { return nil }
@@ -729,52 +886,84 @@ struct KnowledgeGraphView: View {
             }
             guard !memberPositions.isEmpty else { continue }
 
+            let isDimmed = highlighted != nil && cluster.nodeIDs.allSatisfy { !(highlighted?.contains($0) ?? false) }
+            let opacityScale: Double = isDimmed ? 0.22 : 1.0
+
+            if layoutMode == .cards {
+                // Clean FigJam / Heptabase rounded section frame around each cluster's cards
+                let halfW = 83 * zoomScale
+                let halfH = 23 * zoomScale
+                let minX = (memberPositions.map(\.x).min() ?? 0) - halfW - 18 * zoomScale
+                let maxX = (memberPositions.map(\.x).max() ?? 0) + halfW + 18 * zoomScale
+                let minY = (memberPositions.map(\.y).min() ?? 0) - halfH - 34 * zoomScale
+                let maxY = (memberPositions.map(\.y).max() ?? 0) + halfH + 18 * zoomScale
+                let box = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+
+                context.fill(
+                    Path(roundedRect: box, cornerRadius: 16 * zoomScale),
+                    with: .color(cluster.color.opacity((isDark ? 0.065 : 0.055) * opacityScale))
+                )
+                context.stroke(
+                    Path(roundedRect: box, cornerRadius: 16 * zoomScale),
+                    with: .color(cluster.color.opacity((isDark ? 0.28 : 0.24) * opacityScale)),
+                    lineWidth: 1.1
+                )
+
+                let headerPt = CGPoint(x: box.minX + 14 * zoomScale, y: box.minY + 14 * zoomScale)
+                let label = Text("\(cluster.name.uppercased()) • \(memberPositions.count)")
+                    .font(.system(size: max(8, 10 * zoomScale), weight: .bold, design: .rounded))
+                    .foregroundStyle(cluster.color.opacity(0.95 * opacityScale))
+                context.draw(label, at: headerPt, anchor: .leading)
+                continue
+            }
+
+            if layoutMode == .orbital {
+                // Solar System concentric orbital rings around the cluster hub
+                let hubCenter: CGPoint
+                if let cWorld = simulation.clusterCenters[cluster.id] {
+                    hubCenter = worldToScreen(cWorld, in: size)
+                } else {
+                    hubCenter = memberPositions[0]
+                }
+                for orbitR in [78 * zoomScale, 138 * zoomScale] {
+                    if memberPositions.count > 1 || orbitR < 100 * zoomScale {
+                        let rRect = CGRect(x: hubCenter.x - orbitR, y: hubCenter.y - orbitR, width: orbitR * 2, height: orbitR * 2)
+                        context.stroke(
+                            Path(ellipseIn: rRect),
+                            with: .color(cluster.color.opacity((isDark ? 0.20 : 0.18) * opacityScale)),
+                            style: StrokeStyle(lineWidth: 1.0, dash: [4, 5])
+                        )
+                    }
+                }
+                let nebulaR = 165 * zoomScale
+                let nebula = Gradient(stops: [
+                    .init(color: cluster.color.opacity((isDark ? 0.14 : 0.10) * opacityScale), location: 0.0),
+                    .init(color: cluster.color.opacity(0.0), location: 1.0)
+                ])
+                context.fill(
+                    Path(ellipseIn: CGRect(x: hubCenter.x - nebulaR, y: hubCenter.y - nebulaR, width: nebulaR * 2, height: nebulaR * 2)),
+                    with: .radialGradient(nebula, center: hubCenter, startRadius: 6, endRadius: nebulaR)
+                )
+                let titlePt = CGPoint(x: hubCenter.x, y: hubCenter.y - 150 * zoomScale)
+                let label = Text(cluster.name.uppercased())
+                    .font(.system(size: max(8.5, 10 * zoomScale), weight: .bold, design: .rounded))
+                    .foregroundStyle(cluster.color.opacity(0.95 * opacityScale))
+                context.draw(label, at: titlePt, anchor: .center)
+                continue
+            }
+
+            // Default subtle nebula aura for Layered mode
             let avgX = memberPositions.map(\.x).reduce(0, +) / CGFloat(memberPositions.count)
             let avgY = memberPositions.map(\.y).reduce(0, +) / CGFloat(memberPositions.count)
             let center = CGPoint(x: avgX, y: avgY)
             let maxDist = memberPositions.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 36
             let hullRadius = max(72 * zoomScale, maxDist + 56 * zoomScale)
-
-            let isDimmed = highlighted != nil && cluster.nodeIDs.allSatisfy { !(highlighted?.contains($0) ?? false) }
-            let opacityScale: Double = isDimmed ? 0.22 : 1.0
-
-            // Soft radial nebula glow (no harsh dashed circle!)
-            let hullRect = CGRect(
-                x: center.x - hullRadius,
-                y: center.y - hullRadius,
-                width: hullRadius * 2,
-                height: hullRadius * 2
-            )
+            let hullRect = CGRect(x: center.x - hullRadius, y: center.y - hullRadius, width: hullRadius * 2, height: hullRadius * 2)
             let nebula = Gradient(stops: [
-                .init(color: cluster.color.opacity((isDark ? 0.14 : 0.11) * opacityScale), location: 0.0),
-                .init(color: cluster.color.opacity((isDark ? 0.05 : 0.04) * opacityScale), location: 0.65),
+                .init(color: cluster.color.opacity((isDark ? 0.10 : 0.07) * opacityScale), location: 0.0),
                 .init(color: cluster.color.opacity(0.0), location: 1.0)
             ])
-            context.fill(
-                Path(ellipseIn: hullRect),
-                with: .radialGradient(nebula, center: center, startRadius: 4, endRadius: hullRadius)
-            )
-
-            // Crisp floating cluster pill badge at top of aura
-            let titleStr = cluster.name.uppercased()
-            let badgeW = max(74, CGFloat(titleStr.count) * 6.5 + 24)
-            let badgeH: CGFloat = 20
-            let badgeCenter = CGPoint(x: center.x, y: center.y - hullRadius * 0.72)
-            let badgeRect = CGRect(x: badgeCenter.x - badgeW / 2, y: badgeCenter.y - badgeH / 2, width: badgeW, height: badgeH)
-
-            context.fill(
-                Path(roundedRect: badgeRect, cornerRadius: 10),
-                with: .color((isDark ? Color.black : Color.white).opacity(0.55 * opacityScale))
-            )
-            context.stroke(
-                Path(roundedRect: badgeRect, cornerRadius: 10),
-                with: .color(cluster.color.opacity(0.42 * opacityScale)),
-                lineWidth: 1
-            )
-            let labelText = Text(titleStr)
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundStyle(cluster.color.opacity(0.95 * opacityScale))
-            context.draw(labelText, at: badgeCenter, anchor: .center)
+            context.fill(Path(ellipseIn: hullRect), with: .radialGradient(nebula, center: center, startRadius: 4, endRadius: hullRadius))
         }
     }
 
@@ -803,79 +992,78 @@ struct KnowledgeGraphView: View {
             }
             let isDimmed = (highlighted != nil) && !isDirectlyFocused
 
-            // Subtle quadratic Bezier curve so edges look organic & never overlap stiffly
-            let dx = pB.x - pA.x
-            let dy = pB.y - pA.y
-            let dist = max(1, hypot(dx, dy))
-            let curveSign: CGFloat = (edge.sourceID < edge.targetID) ? 1.0 : -1.0
-            let curvature: CGFloat = edge.isImplicit ? 0.0 : min(26, dist * 0.12) * curveSign
-            let ctrl = CGPoint(
-                x: (pA.x + pB.x) / 2 - (dy / dist) * curvature,
-                y: (pA.y + pB.y) / 2 + (dx / dist) * curvature
-            )
-
+            // Mode-aware smooth curves: S-curves for Cards/Layered, inward radial bundling for Atlas, Bezier for Orbital
             var path = Path()
-            path.move(to: pA)
-            path.addQuadCurve(to: pB, control: ctrl)
-
-            let lineWidth: CGFloat = isDirectlyFocused ? 2.4 : (edge.isImplicit ? 0.85 : 1.55)
-            let edgeColor: Color
-            if isDirectlyFocused {
-                edgeColor = edge.relation.color.opacity(0.95)
-            } else if isDimmed {
-                edgeColor = isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.04)
+            let midLabelPt: CGPoint
+            if layoutMode.usesGlassCards {
+                let halfW = 83 * zoomScale
+                let startPt = CGPoint(x: pA.x + (pB.x >= pA.x ? halfW : -halfW), y: pA.y)
+                let endPt = CGPoint(x: pB.x + (pB.x >= pA.x ? -halfW : halfW), y: pB.y)
+                let bend = max(36 * zoomScale, abs(endPt.x - startPt.x) * 0.42)
+                let c1 = CGPoint(x: startPt.x + (pB.x >= pA.x ? bend : -bend), y: startPt.y)
+                let c2 = CGPoint(x: endPt.x + (pB.x >= pA.x ? -bend : bend), y: endPt.y)
+                path.move(to: startPt)
+                path.addCurve(to: endPt, control1: c1, control2: c2)
+                midLabelPt = CGPoint(x: (startPt.x + endPt.x) / 2, y: (startPt.y + endPt.y) / 2)
+            } else if layoutMode == .atlas {
+                // Hierarchical inward edge bundling toward ring center
+                let ringCenter = worldToScreen(.zero, in: size)
+                let ctrl = CGPoint(
+                    x: (pA.x + pB.x) * 0.22 + ringCenter.x * 0.56,
+                    y: (pA.y + pB.y) * 0.22 + ringCenter.y * 0.56
+                )
+                path.move(to: pA)
+                path.addQuadCurve(to: pB, control: ctrl)
+                midLabelPt = CGPoint(x: 0.25 * pA.x + 0.5 * ctrl.x + 0.25 * pB.x, y: 0.25 * pA.y + 0.5 * ctrl.y + 0.25 * pB.y)
             } else {
-                edgeColor = edge.isImplicit
-                    ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.10))
-                    : edge.relation.color.opacity(isDark ? 0.62 : 0.72)
+                let dx = pB.x - pA.x
+                let dy = pB.y - pA.y
+                let dist = max(1, hypot(dx, dy))
+                let curveSign: CGFloat = (edge.sourceID < edge.targetID) ? 1.0 : -1.0
+                let curvature: CGFloat = edge.isImplicit ? 0.0 : min(26, dist * 0.12) * curveSign
+                let ctrl = CGPoint(
+                    x: (pA.x + pB.x) / 2 - (dy / dist) * curvature,
+                    y: (pA.y + pB.y) / 2 + (dx / dist) * curvature
+                )
+                path.move(to: pA)
+                path.addQuadCurve(to: pB, control: ctrl)
+                midLabelPt = CGPoint(x: 0.25 * pA.x + 0.5 * ctrl.x + 0.25 * pB.x, y: 0.25 * pA.y + 0.5 * ctrl.y + 0.25 * pB.y)
             }
 
-            // Soft outer glow on focused edges
+            let srcColor = snapshot.clustersByID[snapshot.nodesByID[edge.sourceID]?.clusterID ?? ""]?.color ?? edge.relation.color
+            let dstColor = snapshot.clustersByID[snapshot.nodesByID[edge.targetID]?.clusterID ?? ""]?.color ?? edge.relation.color
+
+            let lineWidth: CGFloat = isDirectlyFocused ? 2.6 : (edge.isImplicit ? 0.85 : 1.6)
+            let edgeOpacity: Double = isDirectlyFocused ? 0.96 : (isDimmed ? 0.05 : (edge.isImplicit ? 0.14 : (isDark ? 0.58 : 0.68)))
+
+            let gradientShading = GraphicsContext.Shading.linearGradient(
+                Gradient(colors: [srcColor.opacity(edgeOpacity), dstColor.opacity(edgeOpacity)]),
+                startPoint: pA,
+                endPoint: pB
+            )
+
+            // Soft outer glow on focused/traced edges
             if isDirectlyFocused && !edge.isImplicit {
-                context.stroke(path, with: .color(edge.relation.color.opacity(0.28)), lineWidth: 6)
+                context.stroke(path, with: .color(srcColor.opacity(0.28)), lineWidth: 7)
             }
 
             if edge.isImplicit {
-                context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: lineWidth, dash: [3, 5]))
+                context.stroke(path, with: gradientShading, style: StrokeStyle(lineWidth: lineWidth, dash: [3, 5]))
             } else {
-                context.stroke(path, with: .color(edgeColor), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-            }
-
-            // Sleek directional chevron along the Bezier tangent near target
-            if !edge.isImplicit && !isDimmed {
-                let t: CGFloat = 0.82
-                let mt = 1 - t
-                let pt = CGPoint(
-                    x: mt * mt * pA.x + 2 * mt * t * ctrl.x + t * t * pB.x,
-                    y: mt * mt * pA.y + 2 * mt * t * ctrl.y + t * t * pB.y
-                )
-                let tx = 2 * mt * (ctrl.x - pA.x) + 2 * t * (pB.x - ctrl.x)
-                let ty = 2 * mt * (ctrl.y - pA.y) + 2 * t * (pB.y - ctrl.y)
-                let angle = atan2(ty, tx)
-                let arrowLen: CGFloat = isDirectlyFocused ? 7.5 : 6.0
-                var arrow = Path()
-                arrow.move(to: pt)
-                arrow.addLine(to: CGPoint(x: pt.x - arrowLen * cos(angle - .pi / 5.5), y: pt.y - arrowLen * sin(angle - .pi / 5.5)))
-                arrow.move(to: pt)
-                arrow.addLine(to: CGPoint(x: pt.x - arrowLen * cos(angle + .pi / 5.5), y: pt.y - arrowLen * sin(angle + .pi / 5.5)))
-                context.stroke(arrow, with: .color(edgeColor), style: StrokeStyle(lineWidth: isDirectlyFocused ? 2.0 : 1.5, lineCap: .round))
+                context.stroke(path, with: gradientShading, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
             }
 
             // Clean relation pill on focused edges or when labels toggled on
-            if (showEdgeLabels || isDirectlyFocused) && !edge.isImplicit && zoomScale > 0.55 {
-                let mid = CGPoint(
-                    x: 0.25 * pA.x + 0.5 * ctrl.x + 0.25 * pB.x,
-                    y: 0.25 * pA.y + 0.5 * ctrl.y + 0.25 * pB.y
-                )
+            if (showEdgeLabels || isDirectlyFocused) && !edge.isImplicit && zoomScale > 0.50 {
                 let txt = edge.relation.displayName
                 let pillW = CGFloat(txt.count) * 5.6 + 12
-                let pillRect = CGRect(x: mid.x - pillW / 2, y: mid.y - 8, width: pillW, height: 16)
-                context.fill(Path(roundedRect: pillRect, cornerRadius: 6), with: .color(panelBg.opacity(0.92)))
-                context.stroke(Path(roundedRect: pillRect, cornerRadius: 6), with: .color(edgeColor.opacity(0.6)), lineWidth: 0.8)
+                let pillRect = CGRect(x: midLabelPt.x - pillW / 2, y: midLabelPt.y - 8, width: pillW, height: 16)
+                context.fill(Path(roundedRect: pillRect, cornerRadius: 6), with: .color(panelBg.opacity(0.95)))
+                context.stroke(Path(roundedRect: pillRect, cornerRadius: 6), with: .color(srcColor.opacity(0.65)), lineWidth: 0.9)
                 let label = Text(txt)
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(edgeColor)
-                context.draw(label, at: mid, anchor: .center)
+                    .foregroundStyle(srcColor)
+                context.draw(label, at: midLabelPt, anchor: .center)
             }
         }
     }
@@ -905,13 +1093,83 @@ struct KnowledgeGraphView: View {
 
             let isSelected = (node.id == selectedNodeID)
             let isHovered = (node.id == hoveredNodeID)
+            let isTraced = activeTraceResult?.nodes.contains(node.id) ?? false
             let isDimmed = (highlighted != nil) && !(highlighted?.contains(node.id) ?? false)
 
             let clusterColor = snapshot.clustersByID[node.clusterID]?.color ?? node.kind.defaultColor
-            let opacity: Double = isDimmed ? 0.14 : 1.0
+            let opacity: Double = isDimmed ? 0.16 : 1.0
 
-            // Ambient radial bloom for hubs, hovered, or selected nodes
-            if isSelected || isHovered || (!isDimmed && node.degree >= 4) {
+            // GLASS NODE-CARDS (Heptabase / React Flow / Linear style) for Cards & Layered modes
+            if layoutMode.usesGlassCards {
+                let cardW = 166 * zoomScale
+                let cardH = 46 * zoomScale
+                let cardRect = CGRect(x: pos.x - cardW / 2, y: pos.y - cardH / 2, width: cardW, height: cardH)
+                let cornerR = 11 * zoomScale
+
+                // Glow halo when selected, hovered, or traced
+                if isSelected || isHovered || isTraced {
+                    let glowRect = cardRect.insetBy(dx: -3 * zoomScale, dy: -3 * zoomScale)
+                    context.fill(
+                        Path(roundedRect: glowRect, cornerRadius: cornerR + 3),
+                        with: .color(clusterColor.opacity(0.28))
+                    )
+                }
+
+                // Frosted glass card surface
+                context.fill(
+                    Path(roundedRect: cardRect, cornerRadius: cornerR),
+                    with: .color(panelBg.opacity((isDark ? 0.94 : 0.98) * opacity))
+                )
+                context.stroke(
+                    Path(roundedRect: cardRect, cornerRadius: cornerR),
+                    with: .color((isSelected || isHovered || isTraced) ? clusterColor : panelBorder.opacity(opacity * 1.4)),
+                    lineWidth: (isSelected || isHovered || isTraced) ? 1.8 : 1.0
+                )
+
+                // Left colored vertical accent bar
+                let barRect = CGRect(
+                    x: cardRect.minX + 5 * zoomScale,
+                    y: cardRect.minY + 8 * zoomScale,
+                    width: 3.5 * zoomScale,
+                    height: cardRect.height - 16 * zoomScale
+                )
+                context.fill(Path(roundedRect: barRect, cornerRadius: 2 * zoomScale), with: .color(clusterColor.opacity(0.95 * opacity)))
+
+                // Title & cluster subtitle
+                if zoomScale >= 0.42 {
+                    let shortTitle = node.title.count > 19 ? String(node.title.prefix(17)) + "…" : node.title
+                    let titleText = Text(shortTitle)
+                        .font(.system(size: max(8.5, 11.5 * zoomScale), weight: .semibold))
+                        .foregroundStyle(fgPrimary.opacity(0.96 * opacity))
+                    context.draw(titleText, at: CGPoint(x: cardRect.minX + 15 * zoomScale, y: cardRect.minY + 15.5 * zoomScale), anchor: .leading)
+
+                    let subStr = node.category.count > 18 ? String(node.category.prefix(16)) + "…" : node.category
+                    let subText = Text(subStr)
+                        .font(.system(size: max(7.5, 9.5 * zoomScale), weight: .medium))
+                        .foregroundStyle(fgSecondary.opacity(0.85 * opacity))
+                    context.draw(subText, at: CGPoint(x: cardRect.minX + 15 * zoomScale, y: cardRect.minY + 31.5 * zoomScale), anchor: .leading)
+
+                    // Degree badge on right side
+                    if node.degree > 0 {
+                        let badgeSize = 18 * zoomScale
+                        let badgeRect = CGRect(
+                            x: cardRect.maxX - badgeSize - 8 * zoomScale,
+                            y: cardRect.midY - badgeSize / 2,
+                            width: badgeSize,
+                            height: badgeSize
+                        )
+                        context.fill(Path(ellipseIn: badgeRect), with: .color(clusterColor.opacity(0.18 * opacity)))
+                        let degLabel = Text("\(node.degree)")
+                            .font(.system(size: max(7.5, 9.5 * zoomScale), weight: .bold, design: .monospaced))
+                            .foregroundStyle(clusterColor.opacity(0.95 * opacity))
+                        context.draw(degLabel, at: CGPoint(x: badgeRect.midX, y: badgeRect.midY), anchor: .center)
+                    }
+                }
+                continue
+            }
+
+            // LUMINOUS ORB STYLE for Atlas (Radial Star-Map) & Orbital (Constellation) modes
+            if isSelected || isHovered || isTraced || (!isDimmed && node.degree >= 4) {
                 let bloomR = radius * (isSelected || isHovered ? 3.2 : 2.3)
                 let bloom = Gradient(stops: [
                     .init(color: clusterColor.opacity(isSelected || isHovered ? 0.42 : 0.22), location: 0.0),
@@ -923,7 +1181,6 @@ struct KnowledgeGraphView: View {
                 )
             }
 
-            // Jewel-like orb fill with subtle specular gradient
             let circleRect = CGRect(x: pos.x - radius, y: pos.y - radius, width: radius * 2, height: radius * 2)
             let orbGrad = Gradient(colors: [
                 Color.white.opacity(0.42 * opacity),
@@ -938,22 +1195,30 @@ struct KnowledgeGraphView: View {
                     endRadius: radius * 1.35
                 )
             )
-
-            // Crisp ring stroke
             context.stroke(
                 Path(ellipseIn: circleRect),
                 with: .color(isSelected || isHovered ? fgPrimary : Color.white.opacity(isDark ? 0.28 * opacity : 0.65 * opacity)),
                 lineWidth: isSelected || isHovered ? 2.0 : 1.0
             )
 
-            // Node title label with Archify-style collision avoidance (always shows hovered/selected/traced)
-            let isTraced = activeTraceResult?.nodes.contains(node.id) ?? false
-            let shouldShowLabel = isSelected || isHovered || isTraced || (!isDimmed && (zoomScale >= 0.65 || node.degree >= 3))
+            // Atlas places labels radially outward; Orbital places cleanly below orb
+            let shouldShowLabel = isSelected || isHovered || isTraced || (!isDimmed && (layoutMode == .atlas || zoomScale >= 0.62 || node.degree >= 3))
             if shouldShowLabel {
-                let shortTitle = node.title.count > 26 ? String(node.title.prefix(24)) + "…" : node.title
-                let labelPt = CGPoint(x: pos.x, y: pos.y + radius + 13)
-                let estW = CGFloat(shortTitle.count) * 6.5 + 16
-                let candidateRect = CGRect(x: labelPt.x - estW / 2, y: labelPt.y - 10, width: estW, height: 20)
+                let shortTitle = node.title.count > 24 ? String(node.title.prefix(22)) + "…" : node.title
+                let labelPt: CGPoint
+                if layoutMode == .atlas {
+                    let ringCenter = worldToScreen(.zero, in: size)
+                    let dx = pos.x - ringCenter.x
+                    let dy = pos.y - ringCenter.y
+                    let len = max(1, hypot(dx, dy))
+                    let pad: CGFloat = radius + 16
+                    labelPt = CGPoint(x: pos.x + (dx / len) * pad, y: pos.y + (dy / len) * pad)
+                } else {
+                    labelPt = CGPoint(x: pos.x, y: pos.y + radius + 13)
+                }
+
+                let estW = CGFloat(shortTitle.count) * 6.4 + 14
+                let candidateRect = CGRect(x: labelPt.x - estW / 2, y: labelPt.y - 9, width: estW, height: 18)
                 let overlaps = !(isSelected || isHovered || isTraced) && placedLabelRects.contains(where: { $0.intersects(candidateRect) })
 
                 if !overlaps {
@@ -965,7 +1230,7 @@ struct KnowledgeGraphView: View {
 
                     let label = Text(shortTitle)
                         .font(.system(size: isSelected || isHovered ? 11.5 : 10.5, weight: isSelected || isHovered || isTraced ? .semibold : .medium))
-                        .foregroundStyle(fgPrimary.opacity(isSelected || isHovered || isTraced ? 0.98 : (isDimmed ? 0.14 : 0.82)))
+                        .foregroundStyle(fgPrimary.opacity(isSelected || isHovered || isTraced ? 0.98 : (isDimmed ? 0.14 : 0.85)))
                     context.draw(label, at: labelPt, anchor: .center)
                 }
             }
@@ -1418,16 +1683,29 @@ struct KnowledgeGraphView: View {
         }
     }
 
+    private func applyCurrentLayout(resetCamera: Bool) {
+        switch layoutMode {
+        case .cards:
+            simulation.applyCardsLayout(snapshot: snapshot)
+        case .atlas:
+            simulation.applyAtlasLayout(snapshot: snapshot)
+        case .orbital:
+            simulation.applyOrbitalLayout(snapshot: snapshot)
+        case .layered:
+            simulation.applyLayeredLayout(snapshot: snapshot)
+        }
+        if resetCamera {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                panOffset = .zero
+                dragStartPan = .zero
+                zoomScale = layoutMode == .cards ? 0.78 : 0.82
+            }
+        }
+    }
+
     private func rebuildGraph(resetPositions: Bool) {
         snapshot = store.buildGraphSnapshot()
-        if layoutMode == .layered {
-            simulation.applyLayeredLayout(snapshot: snapshot)
-        } else if resetPositions {
-            simulation.resetLayout(snapshot: snapshot)
-        } else {
-            simulation.sync(with: snapshot)
-            simulation.prewarm(snapshot: snapshot, visibleIDs: visibleNodeIDs, steps: 45)
-        }
+        applyCurrentLayout(resetCamera: resetPositions)
     }
 
     private func centerOnNode(_ nodeID: String) {
