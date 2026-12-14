@@ -498,20 +498,49 @@ struct KnowledgeGraphView: View {
                 title: "Knowledge Graph",
                 subtitle: "\(visibleNodeIDs.count) docs • \(snapshot.edges.count) links • \(snapshot.clusters.count) clusters"
             ) {
-                // 4-Mode Visual Style Switcher (Cards / Atlas / Orbital / Layered)
-                HStack(spacing: 4) {
+                // Compact 4-Mode Layout Picker (never squishes on narrow screens!)
+                Menu {
                     ForEach(GraphLayoutMode.allCases) { mode in
-                        AegisFilterPillButton(
-                            title: mode.rawValue,
-                            isSelected: layoutMode == mode
-                        ) {
+                        Button {
                             layoutMode = mode
                             applyCurrentLayout(resetCamera: true)
+                        } label: {
+                            Label(
+                                layoutMode == mode ? "\(mode.rawValue) ✓" : mode.rawValue,
+                                systemImage: mode.icon
+                            )
                         }
                     }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: layoutMode.icon)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AegisDS.accent)
+                        Text(layoutMode.rawValue)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: AegisDS.buttonHeight)
+                    .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Switch Graph Layout (Cards / Atlas / Orbital / Layered)")
 
                 Menu {
+                    Button {
+                        store.autoLinkHighConfidenceSuggestions()
+                    } label: {
+                        Label("Auto-Link Suggested Docs", systemImage: "sparkles")
+                    }
+                    Divider()
                     Button {
                         let posMap = Dictionary(uniqueKeysWithValues: simulation.bodies.map { ($0.key, $0.value.position) })
                         if InteractiveExporterService.exportGraphShareCardPNG(
@@ -545,8 +574,12 @@ struct KnowledgeGraphView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 12, weight: .semibold))
-                        Text("Export")
+                        Text("Actions")
                             .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
                     }
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 12)
@@ -561,14 +594,8 @@ struct KnowledgeGraphView: View {
                     )
                 }
                 .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .fixedSize()
-
-                Button {
-                    store.autoLinkHighConfidenceSuggestions()
-                } label: {
-                    Label("Auto-Link", systemImage: "sparkles")
-                }
-                .buttonStyle(AegisSecondaryButtonStyle())
 
                 Button {
                     isShowingLinkSheet = true

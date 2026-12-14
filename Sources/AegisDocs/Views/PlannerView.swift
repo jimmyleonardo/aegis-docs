@@ -66,21 +66,22 @@ struct PlannerView: View {
                 .buttonStyle(AegisPrimaryButtonStyle())
             }
 
-            // Sub-tab Strip
-            HStack(spacing: 8) {
-                ForEach(PlannerSubTab.allCases) { tab in
-                    AegisFilterPillButton(
-                        title: tab.rawValue,
-                        count: countFor(tab),
-                        isSelected: selectedTab == tab
-                    ) {
-                        selectedTab = tab
+            // Sub-tab Strip (horizontally scrollable on narrow screens)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(PlannerSubTab.allCases) { tab in
+                        AegisFilterPillButton(
+                            title: tab.rawValue,
+                            count: countFor(tab),
+                            isSelected: selectedTab == tab
+                        ) {
+                            selectedTab = tab
+                        }
                     }
                 }
-                Spacer()
+                .padding(.horizontal, AegisDS.topBarHorizontal)
+                .padding(.vertical, 12)
             }
-            .padding(.horizontal, AegisDS.topBarHorizontal)
-            .padding(.vertical, 12)
             .background(Color(nsColor: .windowBackgroundColor))
 
             Divider().opacity(0.45)

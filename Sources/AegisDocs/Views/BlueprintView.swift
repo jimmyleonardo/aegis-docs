@@ -24,77 +24,18 @@ struct BlueprintView: View {
         let outdatedMap = snapshot.supersededByMap()
 
         VStack(spacing: 0) {
-            // Header bar
-            HStack(spacing: 12) {
-                Label("Project Blueprint", systemImage: "compass.drawing")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(accentViolet)
+            // Responsive Header Bar (never squishes on narrow windows)
+            ViewThatFits(in: .horizontal) {
+                blueprintHeaderRow(liveBlueprint: liveBlueprint, snapshot: snapshot)
+                    .padding(.horizontal, AegisDS.topBarHorizontal)
+                    .frame(height: AegisDS.topBarHeight)
 
-                HStack(spacing: 6) {
-                    ForEach(BlueprintStatus.allCases) { st in
-                        AegisFilterPillButton(title: st.rawValue, isSelected: draftStatus == st, tint: st.color) {
-                            draftStatus = st
-                            saveBlueprint()
-                        }
-                    }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    blueprintHeaderRow(liveBlueprint: liveBlueprint, snapshot: snapshot)
+                        .padding(.horizontal, AegisDS.topBarHorizontal)
+                        .frame(height: AegisDS.topBarHeight)
                 }
-
-                Spacer()
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        isExplainerMode.toggle()
-                    }
-                } label: {
-                    Label(isExplainerMode ? "Edit Mode" : "Explainer View", systemImage: isExplainerMode ? "pencil" : "sparkles.rectangle.stack")
-                }
-                .buttonStyle(AegisSecondaryButtonStyle())
-                .help("Toggle Conclusion-First Interactive Explainer Layout")
-
-                Button {
-                    let linkedSummaries: [(String, String, String)] = liveBlueprint.linkedNodeIDs.compactMap { nid in
-                        guard let n = snapshot.nodesByID[nid] else { return nil }
-                        return (n.title, n.subtitle, n.kind.displayName)
-                    }
-                    let steps = liveBlueprint.tasks.map { ($0.title, $0.isDone) }
-                    if InteractiveExporterService.exportOnePageExplainerHTML(
-                        title: liveBlueprint.title,
-                        conclusion: liveBlueprint.goal,
-                        steps: steps,
-                        notesMarkdown: liveBlueprint.notesMarkdown,
-                        linkedDocs: linkedSummaries
-                    ) {
-                        store.showToast("Exported One-Page Explainer HTML")
-                    }
-                } label: {
-                    Label("Export Explainer", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(AegisSecondaryButtonStyle())
-                .help("Export standalone One-Page Explainer HTML (4 styles, Light/Dark, Print-to-PDF)")
-
-                Button {
-                    let context = store.buildMarkdownContext(for: liveBlueprint)
-                    store.copyToClipboard(context, label: "Copied Blueprint AI Context!")
-                    copiedContext = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.8))
-                        copiedContext = false
-                    }
-                } label: {
-                    Label(copiedContext ? "Copied AI Context!" : "Copy AI Build Context", systemImage: copiedContext ? "checkmark" : "sparkles")
-                }
-                .buttonStyle(AegisPrimaryButtonStyle(tint: copiedContext ? .green : AegisDS.accent))
-
-                Button(role: .destructive) {
-                    isConfirmingDelete = true
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(AegisIconButtonStyle(isDestructive: true))
-                .help("Delete Blueprint")
             }
-            .padding(.horizontal, AegisDS.topBarHorizontal)
-            .frame(height: AegisDS.topBarHeight)
             .background(.bar)
             .alert("Delete Blueprint \"\(liveBlueprint.title)\"?", isPresented: $isConfirmingDelete) {
                 Button("Cancel", role: .cancel) {}
@@ -533,6 +474,98 @@ struct BlueprintView: View {
             }
             .padding(20)
             .frame(minWidth: 320, idealWidth: 380)
+        }
+    }
+
+    private func blueprintHeaderRow(liveBlueprint: ProjectBlueprint, snapshot: GraphSnapshot) -> some View {
+        HStack(spacing: 10) {
+            Label("Blueprint", systemImage: "compass.drawing")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(accentViolet)
+                .fixedSize()
+
+            // Compact Status Dropdown (replaces 4 wide pills that squished on narrow windows)
+            Menu {
+                ForEach(BlueprintStatus.allCases) { st in
+                    Button {
+                        draftStatus = st
+                        saveBlueprint()
+                    } label: {
+                        Label(draftStatus == st ? "\(st.rawValue) ✓" : st.rawValue, systemImage: "circle.fill")
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Circle().fill(draftStatus.color).frame(width: 7, height: 7)
+                    Text(draftStatus.rawValue)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(draftStatus.color)
+                .padding(.horizontal, 12)
+                .frame(height: AegisDS.buttonHeight)
+                .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(draftStatus.color.opacity(0.14)))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+
+            Spacer(minLength: 12)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    isExplainerMode.toggle()
+                }
+            } label: {
+                Label(isExplainerMode ? "Edit Mode" : "Explainer", systemImage: isExplainerMode ? "pencil" : "sparkles.rectangle.stack")
+            }
+            .buttonStyle(AegisSecondaryButtonStyle())
+            .help("Toggle Conclusion-First Interactive Explainer Layout")
+
+            Button {
+                let linkedSummaries: [(String, String, String)] = liveBlueprint.linkedNodeIDs.compactMap { nid in
+                    guard let n = snapshot.nodesByID[nid] else { return nil }
+                    return (n.title, n.subtitle, n.kind.displayName)
+                }
+                let steps = liveBlueprint.tasks.map { ($0.title, $0.isDone) }
+                if InteractiveExporterService.exportOnePageExplainerHTML(
+                    title: liveBlueprint.title,
+                    conclusion: liveBlueprint.goal,
+                    steps: steps,
+                    notesMarkdown: liveBlueprint.notesMarkdown,
+                    linkedDocs: linkedSummaries
+                ) {
+                    store.showToast("Exported One-Page Explainer HTML")
+                }
+            } label: {
+                Label("Export HTML", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(AegisSecondaryButtonStyle())
+            .help("Export standalone One-Page Explainer HTML")
+
+            Button {
+                let context = store.buildMarkdownContext(for: liveBlueprint)
+                store.copyToClipboard(context, label: "Copied Blueprint AI Context!")
+                copiedContext = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.8))
+                    copiedContext = false
+                }
+            } label: {
+                Label(copiedContext ? "Copied!" : "Copy AI Context", systemImage: copiedContext ? "checkmark" : "sparkles")
+            }
+            .buttonStyle(AegisPrimaryButtonStyle(tint: copiedContext ? .green : AegisDS.accent))
+
+            Button(role: .destructive) {
+                isConfirmingDelete = true
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(AegisIconButtonStyle(isDestructive: true))
+            .help("Delete Blueprint")
         }
     }
 

@@ -157,6 +157,31 @@ struct MarkdownNoteEditorView: View {
     // MARK: - Top Formatting & Mode Bar
 
     private var topToolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            topToolbarContent
+                .padding(.horizontal, AegisDS.topBarHorizontal)
+                .frame(height: AegisDS.topBarHeight)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                topToolbarContent
+                    .padding(.horizontal, AegisDS.topBarHorizontal)
+                    .frame(height: AegisDS.topBarHeight)
+            }
+        }
+        .background(.bar)
+        .alert("Delete \"\(draftTitle.isEmpty ? item.title : draftTitle)\"?", isPresented: $isConfirmingDelete) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                isDirty = false
+                saveTask?.cancel()
+                store.delete(item)
+            }
+        } message: {
+            Text("This note will be permanently removed from your library.")
+        }
+    }
+
+    private var topToolbarContent: some View {
         HStack(spacing: 10) {
             HStack(spacing: 4) {
                 ForEach(MarkdownEditorMode.allCases) { m in
@@ -333,19 +358,6 @@ struct MarkdownNoteEditorView: View {
                 .fixedSize()
                 .help("More Note Actions")
             }
-        }
-        .padding(.horizontal, AegisDS.topBarHorizontal)
-        .frame(height: AegisDS.topBarHeight)
-        .background(.bar)
-        .alert("Delete \"\(draftTitle.isEmpty ? item.title : draftTitle)\"?", isPresented: $isConfirmingDelete) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                isDirty = false
-                saveTask?.cancel()
-                store.delete(item)
-            }
-        } message: {
-            Text("This note will be permanently removed from your library.")
         }
     }
 

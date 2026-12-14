@@ -190,21 +190,37 @@ struct AegisPageHeader<Actions: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 18, weight: .bold))
+                        .font(.system(size: 17.5, weight: .bold))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                     if !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
-                Spacer()
-                HStack(spacing: 8) {
-                    actions()
+                .frame(minWidth: 120, alignment: .leading)
+                .layoutPriority(1)
+
+                Spacer(minLength: 8)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        actions()
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            actions()
+                        }
+                        .padding(.vertical, 2)
+                    }
                 }
             }
             .padding(.horizontal, AegisDS.topBarHorizontal)
@@ -246,6 +262,7 @@ struct AegisFilterPillButton: View {
             }
             .padding(.horizontal, 12)
             .frame(height: AegisDS.buttonHeight)
+            .fixedSize(horizontal: true, vertical: false)
             .background(
                 RoundedRectangle(cornerRadius: AegisDS.controlRadius)
                     .fill(isSelected ? resolvedTint : AegisDS.subtleFill)
@@ -318,10 +335,12 @@ struct AegisPrimaryButtonStyle: ButtonStyle {
         let resolvedTint = tint ?? AegisThemeManager.shared.accentColor
         return configuration.label
             .font(.system(size: 13, weight: .semibold))
+            .lineLimit(1)
             .foregroundStyle(.white)
             .padding(.horizontal, 14)
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .frame(height: AegisDS.buttonHeight)
+            .fixedSize(horizontal: !fullWidth, vertical: true)
             .background(
                 RoundedRectangle(cornerRadius: AegisDS.controlRadius)
                     .fill(resolvedTint.opacity(configuration.isPressed ? 0.82 : 1.0))
@@ -336,10 +355,12 @@ struct AegisSecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
+            .lineLimit(1)
             .foregroundStyle(.primary)
             .padding(.horizontal, 14)
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .frame(height: AegisDS.buttonHeight)
+            .fixedSize(horizontal: !fullWidth, vertical: true)
             .background(
                 RoundedRectangle(cornerRadius: AegisDS.controlRadius)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : 0.07))
