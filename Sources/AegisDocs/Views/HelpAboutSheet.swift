@@ -16,7 +16,7 @@ struct HelpAboutSheet: View {
     private var accent: Color { AegisThemeManager.shared.accentColor }
 
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2.1"
     }
 
     var body: some View {
