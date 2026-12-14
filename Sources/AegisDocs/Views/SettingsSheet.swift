@@ -301,32 +301,45 @@ struct SettingsSheet: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Model Name")
-                    .font(.callout.weight(.semibold))
-                TextField("e.g. llama3.2, gpt-4o-mini, claude-3-5-sonnet-latest", text: $librarian.modelName)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            if librarian.provider == .ollama {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Ollama Server URL")
-                        .font(.callout.weight(.semibold))
-                    TextField("http://localhost:11434", text: $librarian.ollamaHost)
-                        .textFieldStyle(.roundedBorder)
+            if librarian.provider == .offlineBuiltIn {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                    Text("Ready out of the box! Runs 100% on-device using Apple NaturalLanguage & SemanticEngine — no Ollama, no API key, and no internet required.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
+                .padding(12)
+                .background(Color.green.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(librarian.provider.rawValue) API Key (Saved in macOS Keychain)")
+                    Text("Model Name")
                         .font(.callout.weight(.semibold))
-                    HStack(spacing: 8) {
-                        SecureField("sk-...", text: $apiKeyDraft)
+                    TextField("e.g. llama3.2, gpt-4o-mini, claude-3-5-sonnet-latest", text: $librarian.modelName)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                if librarian.provider == .ollama {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Ollama Server URL")
+                            .font(.callout.weight(.semibold))
+                        TextField("http://localhost:11434", text: $librarian.ollamaHost)
                             .textFieldStyle(.roundedBorder)
-                        Button("Save Key") {
-                            AegisKeychain.save(key: apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines), for: librarian.provider)
-                            store.showToast("Saved \(librarian.provider.rawValue) key to macOS Keychain")
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(librarian.provider.rawValue) API Key (Saved in macOS Keychain)")
+                            .font(.callout.weight(.semibold))
+                        HStack(spacing: 8) {
+                            SecureField("sk-...", text: $apiKeyDraft)
+                                .textFieldStyle(.roundedBorder)
+                            Button("Save Key") {
+                                AegisKeychain.save(key: apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines), for: librarian.provider)
+                                store.showToast("Saved \(librarian.provider.rawValue) key to macOS Keychain")
+                            }
+                            .buttonStyle(AegisPrimaryButtonStyle())
                         }
-                        .buttonStyle(AegisPrimaryButtonStyle())
                     }
                 }
             }

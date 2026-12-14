@@ -122,10 +122,54 @@ struct AegisDocsApp: App {
             }
         }
 
-        MenuBarExtra("AegisDocs", systemImage: "books.vertical.fill") {
+        MenuBarExtra {
             MenuBarQuickLauncher()
                 .environment(store)
+        } label: {
+            Image(nsImage: Self.statusBarTemplateIcon())
+                .accessibilityLabel("AegisDocs")
         }
         .menuBarExtraStyle(.window)
+    }
+
+    /// Crisp 18x18 macOS template status-bar icon matching the modern AegisDocs Shield + Constellation glyph.
+    private static func statusBarTemplateIcon() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let img = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+
+            // Modern shield outline
+            let shield = NSBezierPath()
+            shield.move(to: NSPoint(x: 9, y: 16.5))
+            shield.line(to: NSPoint(x: 15.2, y: 13.8))
+            shield.line(to: NSPoint(x: 14.5, y: 7.4))
+            shield.curve(to: NSPoint(x: 9, y: 1.6), controlPoint1: NSPoint(x: 14.1, y: 4.5), controlPoint2: NSPoint(x: 11.7, y: 2.6))
+            shield.curve(to: NSPoint(x: 3.5, y: 7.4), controlPoint1: NSPoint(x: 6.3, y: 2.6), controlPoint2: NSPoint(x: 3.9, y: 4.5))
+            shield.line(to: NSPoint(x: 2.8, y: 13.8))
+            shield.close()
+            shield.lineWidth = 1.5
+            shield.lineJoinStyle = .round
+            shield.stroke()
+
+            // Inner 3-node knowledge constellation
+            let p1 = NSPoint(x: 9, y: 11.8)
+            let p2 = NSPoint(x: 6.2, y: 7.2)
+            let p3 = NSPoint(x: 11.8, y: 7.2)
+
+            let links = NSBezierPath()
+            links.move(to: p1); links.line(to: p2)
+            links.move(to: p1); links.line(to: p3)
+            links.move(to: p2); links.line(to: p3)
+            links.lineWidth = 1.1
+            links.stroke()
+
+            for pt in [p1, p2, p3] {
+                NSBezierPath(ovalIn: NSRect(x: pt.x - 1.5, y: pt.y - 1.5, width: 3.0, height: 3.0)).fill()
+            }
+            return true
+        }
+        img.isTemplate = true
+        return img
     }
 }

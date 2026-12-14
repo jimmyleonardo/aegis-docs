@@ -78,29 +78,54 @@ struct MainWorkspaceView: View {
     var body: some View {
         @Bindable var store = store
 
-        HSplitView {
-            if isSidebarVisible {
+        HStack(spacing: 0) {
+            // Butter-smooth Left Sidebar (no NSSplitView teardown flicker!)
+            HStack(spacing: 0) {
                 friendlySidebar
-                    .frame(minWidth: 215, idealWidth: 238, maxWidth: 280)
+                    .frame(width: 238)
+                Divider().opacity(0.45)
             }
+            .frame(width: isSidebarVisible ? 239 : 0, alignment: .trailing)
+            .opacity(isSidebarVisible ? 1 : 0)
+            .clipped()
+            .allowsHitTesting(isSidebarVisible)
 
             mainContentArea
-                .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
 
-            if isInspectorVisible && selectedSpace == .library && activeTabSupportsConnections {
-                ObsidianInspectorView()
-                    .frame(minWidth: 260, idealWidth: 290, maxWidth: 340)
-            }
-
-            if isAILibrarianVisible && WorkspaceModulesManager.shared.enableAILibrarian {
-                AILibrarianChatView(librarian: aiLibrarian) {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        isAILibrarianVisible = false
-                    }
+            let showInspector = isInspectorVisible && selectedSpace == .library && activeTabSupportsConnections
+            HStack(spacing: 0) {
+                Divider().opacity(0.45)
+                if showInspector {
+                    ObsidianInspectorView()
+                        .frame(width: 290)
                 }
-                .frame(minWidth: 290, idealWidth: 330, maxWidth: 400)
             }
+            .frame(width: showInspector ? 291 : 0, alignment: .leading)
+            .opacity(showInspector ? 1 : 0)
+            .clipped()
+            .allowsHitTesting(showInspector)
+
+            let showAI = isAILibrarianVisible && WorkspaceModulesManager.shared.enableAILibrarian
+            HStack(spacing: 0) {
+                Divider().opacity(0.45)
+                if showAI {
+                    AILibrarianChatView(librarian: aiLibrarian) {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            isAILibrarianVisible = false
+                        }
+                    }
+                    .frame(width: 330)
+                }
+            }
+            .frame(width: showAI ? 331 : 0, alignment: .leading)
+            .opacity(showAI ? 1 : 0)
+            .clipped()
+            .allowsHitTesting(showAI)
         }
+        .animation(.snappy(duration: 0.22, extraBounce: 0), value: isSidebarVisible)
+        .animation(.snappy(duration: 0.22, extraBounce: 0), value: isInspectorVisible)
+        .animation(.snappy(duration: 0.22, extraBounce: 0), value: isAILibrarianVisible)
         .onAppear {
             autoPilotOrbs.startScheduler(store: store)
         }
@@ -108,7 +133,7 @@ struct MainWorkspaceView: View {
             ToolbarItem(placement: .navigation) {
                 HStack(spacing: 8) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(.snappy(duration: 0.22, extraBounce: 0)) {
                             isSidebarVisible.toggle()
                         }
                     } label: {

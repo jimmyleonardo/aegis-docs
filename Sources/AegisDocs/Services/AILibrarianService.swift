@@ -3,6 +3,7 @@ import Observation
 import Security
 
 enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
+    case offlineBuiltIn = "Built-in Offline (Free)"
     case ollama = "Ollama (Local)"
     case openai = "OpenAI"
     case anthropic = "Anthropic"
@@ -13,6 +14,7 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
 
     var defaultModel: String {
         switch self {
+        case .offlineBuiltIn: return "Apple NaturalLanguage"
         case .ollama: return "llama3.2"
         case .openai: return "gpt-4o-mini"
         case .anthropic: return "claude-3-5-sonnet-latest"
@@ -23,6 +25,7 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
 
     var defaultBaseURL: String {
         switch self {
+        case .offlineBuiltIn: return "local://on-device"
         case .ollama: return "http://localhost:11434/api/chat"
         case .openai: return "https://api.openai.com/v1/chat/completions"
         case .anthropic: return "https://api.anthropic.com/v1/messages"
@@ -31,7 +34,9 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var requiresAPIKey: Bool { self != .ollama }
+    var requiresAPIKey: Bool {
+        self != .offlineBuiltIn && self != .ollama
+    }
 }
 
 struct ProposedDocEdit: Identifiable, Equatable {
@@ -120,7 +125,7 @@ final class AILibrarianService {
 
     init() {
         let savedProv = UserDefaults.standard.string(forKey: "AegisDocs.ai.provider")
-            .flatMap(AIProviderKind.init(rawValue:)) ?? .ollama
+            .flatMap(AIProviderKind.init(rawValue:)) ?? .offlineBuiltIn
         self.provider = savedProv
         self.modelName = UserDefaults.standard.string(forKey: "AegisDocs.ai.model.\(savedProv.rawValue)") ?? savedProv.defaultModel
         self.ollamaHost = UserDefaults.standard.string(forKey: "AegisDocs.ai.ollamaHost") ?? "http://localhost:11434"
@@ -138,6 +143,24 @@ final class AILibrarianService {
         // Gather top relevant docs from Library as RAG context
         let contextDocs = selectRelevantDocs(for: clean, items: store.items, activeDoc: activeDoc)
         let citedTitles = contextDocs.map(\.title)
+
+        // Built-in 0-Setup Offline Librarian (Apple NaturalLanguage + SemanticEngine)
+        if provider == .offlineBuiltIn {
+            let (replyText, proposed) = runOfflineLibrarian(
+                prompt: clean,
+                store: store,
+                contextDocs: contextDocs,
+                activeDoc: activeDoc
+            )
+            messages.append(LibrarianMessage(
+                isUser: false,
+                text: replyText,
+                citedDocTitles: citedTitles,
+                proposedEdit: proposed
+            ))
+            return
+        }
+
         let systemPrompt = buildSystemPrompt(contextDocs: contextDocs, activeDoc: activeDoc)
 
         do {
@@ -238,7 +261,154 @@ final class AILibrarianService {
         return (cleanDisplay.isEmpty ? "I drafted a proposed change below for your approval:" : cleanDisplay, proposal)
     }
 
+    // MARK: - Built-in 0-Setup Offline Librarian (Apple NaturalLanguage + SemanticEngine)
+
+    private func runOfflineLibrarian(
+        prompt: String,
+        store: DocStore,
+        contextDocs: [DocItem],
+        activeDoc: DocItem?
+    ) -> (String, ProposedDocEdit?) {
+        let lower = prompt.lowercased()
+        let snapshot = store.buildGraphSnapshot(includeSharedTags: false)
+
+        // 1. Draft / Create a new note or Mermaid diagram
+        if lower.contains("draft") || lower.contains("create") || lower.contains("buat") || lower.contains("new note") || lower.contains("mermaid") {
+            let topic = extractTopic(from: prompt)
+            let relatedLinks = contextDocs.prefix(4).map { "- [[\($0.title)]]" }.joined(separator: "\n")
+            let includeDiagram = lower.contains("diagram") || lower.contains("mermaid") || lower.contains("architect") || lower.contains("flow")
+            var md = """
+            # \(topic)
+
+            > [!NOTE] Drafted offline by **AegisDocs Built-in Librarian** (Apple NaturalLanguage).
+
+            ## Overview
+            Define the core purpose, constraints, and key decisions for **\(topic)**.
+
+            """
+            if includeDiagram {
+                md += """
+                ## Architecture Flow
+
+                ```mermaid
+                graph LR
+                  Client[Client] --> Core[\(topic)]
+                  Core --> Store[(Storage / Cache)]
+                  Core --> MCP[AegisDocs MCP]
+                ```
+
+                """
+            }
+            md += """
+            ## Action Checklist
+            - [ ] Outline requirements and edge cases
+            - [ ] Link related docs and code snippets
+            - [ ] Pin source code file for Git freshness tracking
+
+            """
+            if !relatedLinks.isEmpty {
+                md += "## Related Library Docs\n\(relatedLinks)\n"
+            }
+            let proposal = ProposedDocEdit(targetDocID: nil, title: topic, proposedMarkdown: md)
+            return ("I drafted a structured note for **\(topic)**\(includeDiagram ? " with a Mermaid diagram" : "") grounded in your Library. Review and click **Approve & Apply** below to save it.", proposal)
+        }
+
+        // 2. Find gaps / missing links / suggest improvements for active note or library
+        if lower.contains("gap") || lower.contains("link") || lower.contains("improve") || lower.contains("health") || lower.contains("kurang") {
+            let health = LivingLibraryEngine.evaluateHealth(items: store.items, snapshot: snapshot, checkGit: false)
+            var out = "### Library & Note Analysis (Offline)\n"
+            out += "- **Health Score:** \(health.healthScore)% (\(health.connectedDocs)/\(health.totalDocs) connected)\n"
+            if let doc = activeDoc {
+                let unlinked = LivingLibraryEngine.findUnlinkedMentions(for: doc, in: snapshot)
+                let suggestions = KnowledgeGraphEngine.suggestLinks(for: KnowledgeNodeID.doc(doc.id), in: snapshot, limit: 4)
+                out += "- **Active Note:** [[\(doc.title)]]\n"
+                if !unlinked.isEmpty {
+                    out += "- **Unlinked Mentions Found:** " + unlinked.prefix(4).map { "[[\($0.targetTitle)]]" }.joined(separator: ", ") + "\n"
+                }
+                if !suggestions.isEmpty {
+                    let titles = suggestions.compactMap { snapshot.nodesByID[$0.targetID]?.title }
+                    out += "- **Suggested Connections:** " + titles.map { "[[\($0)]]" }.joined(separator: ", ") + "\n"
+                    // Propose appending suggested links to active note
+                    let linkBlock = "\n\n## Related Docs\n" + titles.map { "- [[\($0)]]" }.joined(separator: "\n")
+                    let proposal = ProposedDocEdit(
+                        targetDocID: doc.id,
+                        title: doc.title,
+                        proposedMarkdown: doc.notesMarkdown + linkBlock
+                    )
+                    return (out + "\nI prepared an update to append these `[[WikiLinks]]` to **\(doc.title)**.", proposal)
+                }
+            }
+            if !health.orphanNodes.isEmpty {
+                out += "- **Unconnected Orphans (\(health.orphanNodes.count)):** " + health.orphanNodes.prefix(5).map { "[[\($0.title)]]" }.joined(separator: ", ")
+            } else {
+                out += "- Great job — no orphan notes detected!"
+            }
+            return (out, nil)
+        }
+
+        // 3. Summarize Library / Key Themes
+        if lower.contains("summar") || lower.contains("ringkas") || lower.contains("overview") || lower.contains("theme") {
+            if store.items.isEmpty {
+                return ("Your Library is currently empty. Create your first note with **⌘N** or scan a local repo via **Settings → Tools & Hub**, then ask me again!", nil)
+            }
+            let byFolder = Dictionary(grouping: store.items) { ($0.folderName?.isEmpty == false) ? $0.folderName! : $0.category.rawValue }
+            let topFolders = byFolder.sorted { $0.value.count > $1.value.count }.prefix(5)
+            var out = "### Library Summary (\(store.items.count) docs • \(snapshot.clusters.count) clusters)\n\n"
+            for (folder, docs) in topFolders {
+                out += "**\(folder)** (\(docs.count)): " + docs.prefix(3).map { "[[\($0.title)]]" }.joined(separator: ", ") + "\n"
+            }
+            let recent = store.items.sorted { $0.updatedAt > $1.updatedAt }.prefix(3)
+            out += "\n**Recently Updated:** " + recent.map { "[[\($0.title)]]" }.joined(separator: ", ")
+            return (out, nil)
+        }
+
+        // 4. Semantic Q&A Retrieval across matching docs (Apple NaturalLanguage + keyword match)
+        guard !contextDocs.isEmpty else {
+            return ("I couldn't find matching notes in your Library yet. Try creating a note with **⌘N**, or ask me to **\"Draft a new note about <topic>\"**.", nil)
+        }
+
+        var excerpts: [(title: String, line: String, score: Double)] = []
+        for doc in contextDocs {
+            let lines = doc.notesMarkdown.components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { $0.count > 20 && !$0.hasPrefix("```") }
+            for line in lines.prefix(40) {
+                let sim = SemanticEngine.similarity(between: prompt, and: line)
+                if sim > 0.14 {
+                    excerpts.append((doc.title, String(line.prefix(200)), sim))
+                }
+            }
+        }
+        excerpts.sort { $0.score > $1.score }
+
+        var answer = "Here is what I found in your Library:\n\n"
+        if !excerpts.isEmpty {
+            for ex in excerpts.prefix(4) {
+                answer += "• **From [[\(ex.title)]]:** \(ex.line)\n"
+            }
+        } else {
+            for doc in contextDocs.prefix(3) {
+                let preview = doc.subtitle.isEmpty ? String(doc.notesMarkdown.prefix(140)).replacingOccurrences(of: "\n", with: " ") : doc.subtitle
+                answer += "• **[[\(doc.title)]]:** \(preview)\n"
+            }
+        }
+        answer += "\n*Running 100% locally via Built-in Offline Librarian (Apple NaturalLanguage).*"
+        return (answer, nil)
+    }
+
+    private func extractTopic(from prompt: String) -> String {
+        let triggers = ["about ", "tentang ", "for ", "untuk ", "titled "]
+        for t in triggers {
+            if let r = prompt.range(of: t, options: .caseInsensitive) {
+                let tail = String(prompt[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tail.isEmpty { return String(tail.prefix(60)).capitalized }
+            }
+        }
+        return "Architecture Note"
+    }
+
     private func callProvider(systemPrompt: String, userPrompt: String) async throws -> String {
+        if provider == .offlineBuiltIn { return "" }
         let apiKey = AegisKeychain.load(for: provider)
         if provider.requiresAPIKey && apiKey.isEmpty {
             throw NSError(domain: "AILibrarian", code: 401, userInfo: [
@@ -247,6 +417,8 @@ final class AILibrarianService {
         }
 
         switch provider {
+        case .offlineBuiltIn:
+            return ""
         case .ollama:
             let base = ollamaHost.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard let url = URL(string: "\(base)/api/chat") else {
