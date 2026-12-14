@@ -21,7 +21,8 @@ let package = Package(
                 .linkedFramework("JavaScriptCore"),
                 .linkedFramework("Speech"),
                 .linkedFramework("AVFoundation"),
-                .linkedFramework("Security")
+                .linkedFramework("Security"),
+                .linkedFramework("EventKit")
             ]
         ),
         .executableTarget(

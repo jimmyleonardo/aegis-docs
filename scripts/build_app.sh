@@ -73,6 +73,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <string>AegisDocs uses the microphone for local on-device voice dictation into your Markdown notes.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>AegisDocs uses on-device speech recognition to transcribe your voice directly into Markdown notes.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>AegisDocs syncs your linked tasks and meetings with Apple Calendar.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>AegisDocs syncs your linked tasks and meetings with Apple Calendar.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

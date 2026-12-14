@@ -2,6 +2,7 @@ import SwiftUI
 
 enum WorkspaceSpace: String, CaseIterable, Identifiable {
     case library = "Library"
+    case planner = "Tasks & Calendar"
     case graph = "Graph"
     case blueprints = "Blueprints"
     case canvas = "Canvas"
@@ -11,6 +12,7 @@ enum WorkspaceSpace: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .library: return "doc.text"
+        case .planner: return "calendar"
         case .graph: return "point.3.connected.trianglepath.dotted"
         case .blueprints: return "compass.drawing"
         case .canvas: return "rectangle.3.group"
@@ -454,6 +456,7 @@ struct MainWorkspaceView: View {
                 let visibleSpaces = WorkspaceSpace.allCases.filter { sp in
                     switch sp {
                     case .library: return true
+                    case .planner: return mods.showPlanner
                     case .graph: return mods.showGraph
                     case .blueprints: return mods.showBlueprints
                     case .canvas: return mods.showCanvas
@@ -790,6 +793,11 @@ struct MainWorkspaceView: View {
     @ViewBuilder
     private var mainSpaceBody: some View {
         switch selectedSpace {
+        case .planner:
+            PlannerView { doc in
+                selectedSpace = .library
+                store.openInTab(doc)
+            }
         case .graph:
             KnowledgeGraphView()
         case .canvas:

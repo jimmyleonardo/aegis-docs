@@ -14,6 +14,8 @@ final class DocStore {
     var knowledgeLinks: [KnowledgeLink] = []
     var mcpFindings: [MCPFindingRecord] = []
     var blueprints: [ProjectBlueprint] = []
+    var tasks: [AegisTask] = []
+    var meetings: [AegisMeeting] = []
     var canvasBoards: [SpatialCanvasBoard] = [SpatialCanvasBoard()]
     var activeCanvasID: UUID?
     var customFolders: [String] = []
@@ -166,6 +168,10 @@ final class DocStore {
         appSupportDir.appendingPathComponent("version_history.json")
     }
 
+    var plannerFileURL: URL {
+        appSupportDir.appendingPathComponent("planner.json")
+    }
+
     var offlineArchivesDir: URL {
         let dir = appSupportDir.appendingPathComponent("offline_archives", isDirectory: true)
         if !fileManager.fileExists(atPath: dir.path) {
@@ -202,6 +208,7 @@ final class DocStore {
         loadCanvasBoard()
         loadCustomFolders()
         loadVersionHistory()
+        loadPlanner()
         if CommandLine.arguments.contains("--seed-demo") {
             loadDemoWorkspace()
         }
@@ -2178,6 +2185,195 @@ final class DocStore {
         }
     }
 
+    // MARK: - Planner (Tasks, Meetings & Apple Calendar Sync)
+
+    func loadPlanner() {
+        if let data = try? Data(contentsOf: plannerFileURL),
+           let decoded = try? decoder.decode(PlannerStoreData.self, from: data) {
+            tasks = decoded.tasks
+            meetings = decoded.meetings
+        } else {
+            tasks = []
+            meetings = []
+        }
+    }
+
+    func savePlanner() {
+        let payload = PlannerStoreData(tasks: tasks, meetings: meetings)
+        if let data = try? encoder.encode(payload) {
+            try? data.write(to: plannerFileURL, options: .atomic)
+        }
+    }
+
+    func addTask(title: String, notes: String = "", priority: TaskPriority = .medium, dueDate: Date? = nil, linkedDocIDs: [UUID] = []) {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let task = AegisTask(title: clean, notes: notes, priority: priority, dueDate: dueDate, linkedDocIDs: linkedDocIDs)
+        tasks.insert(task, at: 0)
+        savePlanner()
+        showToast("Added task '\(clean)'")
+    }
+
+    func toggleTaskDone(_ taskID: UUID) {
+        guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        tasks[idx].isDone.toggle()
+        tasks[idx].updatedAt = Date()
+        savePlanner()
+    }
+
+    func deleteTask(_ taskID: UUID) {
+        tasks.removeAll { $0.id == taskID }
+        savePlanner()
+    }
+
+    func linkDoc(_ docID: UUID, toTask taskID: UUID) {
+        guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        if !tasks[idx].linkedDocIDs.contains(docID) {
+            tasks[idx].linkedDocIDs.append(docID)
+            tasks[idx].updatedAt = Date()
+            savePlanner()
+        }
+    }
+
+    func syncTaskToAppleCalendar(_ taskID: UUID) async {
+        guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        let task = tasks[idx]
+        let titles = task.linkedDocIDs.compactMap { id in items.first(where: { $0.id == id })?.title }
+        let result = await CalendarSyncService.shared.syncTaskToCalendar(task, linkedDocTitles: titles)
+        switch result {
+        case .success(let eventID):
+            tasks[idx].calendarEventID = eventID
+            tasks[idx].updatedAt = Date()
+            savePlanner()
+            showToast("Synced '\(task.title)' to Apple Calendar")
+        case .failure(let err):
+            showToast(err.localizedDescription)
+        }
+    }
+
+    func addMeeting(title: String, startDate: Date, endDate: Date, locationOrLink: String = "", agendaNotes: String = "", linkedDocIDs: [UUID] = []) {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let meeting = AegisMeeting(
+            title: clean,
+            startDate: startDate,
+            endDate: endDate,
+            locationOrLink: locationOrLink,
+            agendaNotes: agendaNotes,
+            linkedDocIDs: linkedDocIDs
+        )
+        meetings.insert(meeting, at: 0)
+        meetings.sort { $0.startDate < $1.startDate }
+        savePlanner()
+        showToast("Scheduled meeting '\(clean)'")
+    }
+
+    func deleteMeeting(_ meetingID: UUID) {
+        meetings.removeAll { $0.id == meetingID }
+        savePlanner()
+    }
+
+    func linkDoc(_ docID: UUID, toMeeting meetingID: UUID) {
+        guard let idx = meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        if !meetings[idx].linkedDocIDs.contains(docID) {
+            meetings[idx].linkedDocIDs.append(docID)
+            meetings[idx].updatedAt = Date()
+            savePlanner()
+        }
+    }
+
+    func createOrOpenMeetingNote(for meetingID: UUID) {
+        guard let idx = meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        let m = meetings[idx]
+        if let existingDocID = m.meetingNoteDocID, let existing = items.first(where: { $0.id == existingDocID }) {
+            openInTab(existing)
+            return
+        }
+
+        let linkedTitles = m.linkedDocIDs.compactMap { id in items.first(where: { $0.id == id })?.title }
+        var md = """
+        # Meeting: \(m.title)
+
+        > [!NOTE] **When:** \(m.startDate.formatted(date: .abbreviated, time: .shortened)) – \(m.endDate.formatted(date: .omitted, time: .shortened))\(m.locationOrLink.isEmpty ? "" : " • **Link/Place:** \(m.locationOrLink)")
+
+        ## Agenda
+        \(m.agendaNotes.isEmpty ? "- Discuss goals & next steps" : m.agendaNotes)
+
+        ## Discussion Notes
+        *(Tip: click the Mic button in the toolbar for on-device voice dictation!)*
+
+        ## Action Items
+        - [ ] Follow-up task 1
+        """
+        if !linkedTitles.isEmpty {
+            md += "\n\n## Linked Reference Docs\n" + linkedTitles.map { "- [[\($0)]]" }.joined(separator: "\n")
+        }
+
+        createFolder(named: "Meetings")
+        let note = DocItem(
+            title: "Meeting: \(m.title)",
+            subtitle: m.startDate.formatted(date: .abbreviated, time: .shortened),
+            kind: .note,
+            category: .other,
+            notesMarkdown: md,
+            tags: ["meeting"],
+            folderName: "Meetings",
+            docStatus: .active
+        )
+        items.insert(note, at: 0)
+        save()
+
+        meetings[idx].meetingNoteDocID = note.id
+        if !meetings[idx].linkedDocIDs.contains(note.id) {
+            meetings[idx].linkedDocIDs.insert(note.id, at: 0)
+        }
+        savePlanner()
+
+        let noteNodeID = KnowledgeNodeID.doc(note.id)
+        for docID in m.linkedDocIDs where docID != note.id {
+            addKnowledgeLink(sourceID: noteNodeID, targetID: KnowledgeNodeID.doc(docID), relation: .references, note: "Meeting reference: \(m.title)")
+        }
+        graphRevision += 1
+        openInTab(note)
+        showToast("Created Meeting Note linked to '\(m.title)'")
+    }
+
+    func syncMeetingToAppleCalendar(_ meetingID: UUID) async {
+        guard let idx = meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        let m = meetings[idx]
+        let titles = m.linkedDocIDs.compactMap { id in items.first(where: { $0.id == id })?.title }
+        let result = await CalendarSyncService.shared.syncMeetingToCalendar(m, linkedDocTitles: titles)
+        switch result {
+        case .success(let eventID):
+            meetings[idx].calendarEventID = eventID
+            meetings[idx].updatedAt = Date()
+            savePlanner()
+            showToast("Synced '\(m.title)' to Apple Calendar")
+        case .failure(let err):
+            showToast(err.localizedDescription)
+        }
+    }
+
+    func importUpcomingAppleCalendarMeetings() async {
+        let result = await CalendarSyncService.shared.fetchUpcomingAppleCalendarEvents(daysAhead: 14)
+        switch result {
+        case .success(let fetched):
+            let existingIDs = Set(meetings.compactMap(\.calendarEventID))
+            var added = 0
+            for m in fetched {
+                if let eid = m.calendarEventID, !existingIDs.contains(eid) {
+                    meetings.append(m)
+                    added += 1
+                }
+            }
+            meetings.sort { $0.startDate < $1.startDate }
+            savePlanner()
+            showToast(added > 0 ? "Imported \(added) upcoming event(s) from Apple Calendar" : "Apple Calendar is already up to date")
+        case .failure(let err):
+            showToast(err.localizedDescription)
+        }
+    }
+
     // MARK: - Reset Workspace (Start Fresh)
 
     func resetWorkspaceToEmpty() {
@@ -2187,6 +2383,8 @@ final class DocStore {
         localFiles = []
         customFolders = []
         blueprints = []
+        tasks = []
+        meetings = []
         knowledgeLinks = []
         mcpFindings = []
         versionHistory = [:]
@@ -2206,6 +2404,7 @@ final class DocStore {
         saveCanvasBoard()
         saveKnowledgeGraph()
         saveVersionHistory()
+        savePlanner()
 
         graphRevision += 1
         showToast("Workspace cleared — ready for a fresh start!")

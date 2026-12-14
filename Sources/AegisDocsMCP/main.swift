@@ -160,6 +160,38 @@ struct MCPSpatialCanvasBoard: Codable {
     var updatedAt: Date
 }
 
+struct MCPTaskItem: Codable {
+    var id: UUID
+    var title: String
+    var notes: String
+    var priority: String
+    var isDone: Bool
+    var dueDate: Date?
+    var linkedDocIDs: [UUID]
+    var calendarEventID: String?
+    var createdAt: Date
+    var updatedAt: Date
+}
+
+struct MCPMeetingItem: Codable {
+    var id: UUID
+    var title: String
+    var startDate: Date
+    var endDate: Date
+    var locationOrLink: String
+    var agendaNotes: String
+    var linkedDocIDs: [UUID]
+    var meetingNoteDocID: UUID?
+    var calendarEventID: String?
+    var createdAt: Date
+    var updatedAt: Date
+}
+
+struct MCPPlannerStoreData: Codable {
+    var tasks: [MCPTaskItem]
+    var meetings: [MCPMeetingItem]
+}
+
 struct MCPGraphNodeSummary {
     let id: String
     let title: String
@@ -217,6 +249,7 @@ final class MCPStorage {
     var graphURL: URL { dirURL.appendingPathComponent("knowledge_graph.json") }
     var blueprintsURL: URL { dirURL.appendingPathComponent("blueprints.json") }
     var canvasBoardsURL: URL { dirURL.appendingPathComponent("canvas_boards.json") }
+    var plannerURL: URL { dirURL.appendingPathComponent("planner.json") }
     var customFoldersURL: URL { dirURL.appendingPathComponent("custom_folders.json") }
     var versionHistoryURL: URL { dirURL.appendingPathComponent("version_history.json") }
     var offlineDirURL: URL { dirURL.appendingPathComponent("offline_archives", isDirectory: true) }
@@ -303,6 +336,19 @@ final class MCPStorage {
     func saveCanvasBoards(_ boards: [MCPSpatialCanvasBoard]) throws {
         let data = try encoder.encode(boards)
         try data.write(to: canvasBoardsURL, options: .atomic)
+    }
+
+    func loadPlanner() -> MCPPlannerStoreData {
+        guard let data = try? Data(contentsOf: plannerURL),
+              let p = try? decoder.decode(MCPPlannerStoreData.self, from: data) else {
+            return MCPPlannerStoreData(tasks: [], meetings: [])
+        }
+        return p
+    }
+
+    func savePlanner(_ planner: MCPPlannerStoreData) throws {
+        let data = try encoder.encode(planner)
+        try data.write(to: plannerURL, options: .atomic)
     }
 
     func loadCustomFolders() -> [String] {
@@ -1391,6 +1437,40 @@ final class AegisDocsMCPServer {
                 "name": "get_sync_status",
                 "description": "Returns AegisDocs Live Sync status: active cloud storage path (iCloud Drive, Google Drive, Custom Cloud, or Local), count of Online Docs, Code Snippets, and linked Local Folders.",
                 "inputSchema": ["type": "object", "properties": [:]]
+            ],
+            [
+                "name": "create_task",
+                "description": "Create a task in AegisDocs Planner linked to relevant Library docs (syncable to Apple Calendar).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "title": ["type": "string"],
+                        "notes": ["type": "string"],
+                        "priority": ["type": "string", "enum": ["Low", "Medium", "High"]],
+                        "linkedDocTitles": ["type": "array", "items": ["type": "string"]]
+                    ],
+                    "required": ["title"]
+                ]
+            ],
+            [
+                "name": "list_tasks",
+                "description": "List open and completed tasks + upcoming meetings in AegisDocs Planner.",
+                "inputSchema": ["type": "object", "properties": [:]]
+            ],
+            [
+                "name": "create_meeting",
+                "description": "Schedule a meeting in AegisDocs Planner linked to reference docs (syncable to Apple Calendar).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "title": ["type": "string"],
+                        "agenda": ["type": "string"],
+                        "locationOrLink": ["type": "string"],
+                        "inHoursFromNow": ["type": "number", "description": "Optional hours from now for meeting start (default 1)"],
+                        "linkedDocTitles": ["type": "array", "items": ["type": "string"]]
+                    ],
+                    "required": ["title"]
+                ]
             ]
         ]
     }
@@ -2835,6 +2915,64 @@ final class AegisDocsMCPServer {
             - **Code Snippets:** \(snippetCount)
             - **Linked Local Folders:** \(folders.count)
             """)
+
+        case "create_task":
+            guard let title = args["title"] as? String, !title.isEmpty else {
+                return toolTextResult("Error: title is required.", isError: true)
+            }
+            let notes = (args["notes"] as? String) ?? ""
+            let priority = (args["priority"] as? String) ?? "Medium"
+            let docs = storage.loadDocs()
+            var linkedIDs: [UUID] = []
+            if let titles = args["linkedDocTitles"] as? [String] {
+                for t in titles {
+                    if let d = docs.first(where: { $0.title.localizedCaseInsensitiveContains(t) }) {
+                        linkedIDs.append(d.id)
+                    }
+                }
+            }
+            var planner = storage.loadPlanner()
+            let now = Date()
+            let task = MCPTaskItem(id: UUID(), title: title, notes: notes, priority: priority, isDone: false, dueDate: now.addingTimeInterval(3600), linkedDocIDs: linkedIDs, calendarEventID: nil, createdAt: now, updatedAt: now)
+            planner.tasks.insert(task, at: 0)
+            try? storage.savePlanner(planner)
+            return toolTextResult("Created task '\(title)' (priority: \(priority), linked to \(linkedIDs.count) docs).")
+
+        case "list_tasks":
+            let planner = storage.loadPlanner()
+            var out = "# AegisDocs Planner\n\n## Tasks (\(planner.tasks.count))\n"
+            for t in planner.tasks.prefix(25) {
+                out += "- [\(t.isDone ? "x" : " ")] **\(t.title)** (\(t.priority))\n"
+            }
+            out += "\n## Meetings (\(planner.meetings.count))\n"
+            for m in planner.meetings.prefix(15) {
+                out += "- **\(m.title)** — \(m.startDate)\n"
+            }
+            return toolTextResult(out)
+
+        case "create_meeting":
+            guard let title = args["title"] as? String, !title.isEmpty else {
+                return toolTextResult("Error: title is required.", isError: true)
+            }
+            let agenda = (args["agenda"] as? String) ?? ""
+            let loc = (args["locationOrLink"] as? String) ?? ""
+            let hrs = (args["inHoursFromNow"] as? Double) ?? 1.0
+            let docs = storage.loadDocs()
+            var linkedIDs: [UUID] = []
+            if let titles = args["linkedDocTitles"] as? [String] {
+                for t in titles {
+                    if let d = docs.first(where: { $0.title.localizedCaseInsensitiveContains(t) }) {
+                        linkedIDs.append(d.id)
+                    }
+                }
+            }
+            var planner = storage.loadPlanner()
+            let now = Date()
+            let start = now.addingTimeInterval(hrs * 3600)
+            let meeting = MCPMeetingItem(id: UUID(), title: title, startDate: start, endDate: start.addingTimeInterval(1800), locationOrLink: loc, agendaNotes: agenda, linkedDocIDs: linkedIDs, meetingNoteDocID: nil, calendarEventID: nil, createdAt: now, updatedAt: now)
+            planner.meetings.insert(meeting, at: 0)
+            try? storage.savePlanner(planner)
+            return toolTextResult("Scheduled meeting '\(title)' linked to \(linkedIDs.count) docs.")
 
         default:
             return toolTextResult("Unknown tool: \(name)", isError: true)

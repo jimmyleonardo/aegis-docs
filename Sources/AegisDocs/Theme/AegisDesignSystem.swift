@@ -107,6 +107,9 @@ final class WorkspaceModulesManager {
     var showCanvas: Bool {
         didSet { UserDefaults.standard.set(showCanvas, forKey: "AegisDocs.mod.canvas") }
     }
+    var showPlanner: Bool {
+        didSet { UserDefaults.standard.set(showPlanner, forKey: "AegisDocs.mod.planner") }
+    }
     var enableAILibrarian: Bool {
         didSet { UserDefaults.standard.set(enableAILibrarian, forKey: "AegisDocs.mod.ai") }
     }
@@ -119,6 +122,7 @@ final class WorkspaceModulesManager {
         showGraph = ud.object(forKey: "AegisDocs.mod.graph") as? Bool ?? true
         showBlueprints = ud.object(forKey: "AegisDocs.mod.blueprints") as? Bool ?? true
         showCanvas = ud.object(forKey: "AegisDocs.mod.canvas") as? Bool ?? true
+        showPlanner = ud.object(forKey: "AegisDocs.mod.planner") as? Bool ?? true
         enableAILibrarian = ud.object(forKey: "AegisDocs.mod.ai") as? Bool ?? true
         enableVoiceDictation = ud.object(forKey: "AegisDocs.mod.voice") as? Bool ?? true
     }

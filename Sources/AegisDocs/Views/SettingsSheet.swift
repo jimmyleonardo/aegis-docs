@@ -247,7 +247,8 @@ struct SettingsSheet: View {
             moduleToggleCard(icon: "point.3.connected.trianglepath.dotted", title: "Knowledge Graph (4-Mode)", subtitle: "Cards, Atlas, Orbital & Layered graph views", isOn: $mods.showGraph)
             moduleToggleCard(icon: "compass.drawing", title: "Project Blueprints", subtitle: "Build checklists & One-Page Explainer pages", isOn: $mods.showBlueprints)
             moduleToggleCard(icon: "rectangle.3.group", title: "Architecture Canvas", subtitle: "2D spatial boards & Story Walkthroughs", isOn: $mods.showCanvas)
-            moduleToggleCard(icon: "sparkles", title: "Built-in AI Librarian", subtitle: "Right-side AI co-pilot (Ollama / BYOK)", isOn: $mods.enableAILibrarian)
+            moduleToggleCard(icon: "calendar", title: "Tasks, Meetings & Calendar", subtitle: "Link tasks/meetings to docs & sync with Apple Calendar", isOn: $mods.showPlanner)
+            moduleToggleCard(icon: "sparkles", title: "Built-in AI Librarian", subtitle: "Right-side AI co-pilot (Offline / Ollama / BYOK)", isOn: $mods.enableAILibrarian)
             moduleToggleCard(icon: "mic", title: "On-Device Voice Dictation", subtitle: "Local macOS speech-to-Markdown mic button in editor", isOn: $mods.enableVoiceDictation)
         }
     }
