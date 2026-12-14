@@ -721,7 +721,7 @@ final class AegisDocsMCPServer {
                     "resources": [String: Any](),
                     "prompts": [String: Any]()
                 ],
-                "serverInfo": ["name": "aegisdocs-mcp", "version": "2.0.0"]
+                "serverInfo": ["name": "aegisdocs-mcp", "version": "1.0.0"]
             ])
         case "notifications/initialized":
             break
