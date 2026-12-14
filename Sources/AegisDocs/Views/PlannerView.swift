@@ -585,7 +585,7 @@ struct PlannerView: View {
                     }
                 }
 
-                // Due Date Card
+                // Due Date Card (Zero ugly macOS DatePicker stepper!)
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Label("Schedule Due Date (Apple Calendar Sync)", systemImage: "calendar")
@@ -597,8 +597,7 @@ struct PlannerView: View {
                             .tint(accent)
                     }
                     if taskHasDueDate {
-                        DatePicker("Due Date", selection: $taskDueDate)
-                            .labelsHidden()
+                        AegisModernDateTimePicker(date: $taskDueDate, showQuickPresets: true)
                     }
                 }
                 .padding(14)
@@ -691,18 +690,31 @@ struct PlannerView: View {
                 .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
                 .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label("Start", systemImage: "clock")
-                            .font(.callout.weight(.medium))
-                            .frame(width: 72, alignment: .leading)
-                        DatePicker("", selection: $meetingStart).labelsHidden()
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("START")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        AegisModernDateTimePicker(date: $meetingStart, showQuickPresets: true)
                     }
-                    HStack {
-                        Label("End", systemImage: "clock.badge.checkmark")
-                            .font(.callout.weight(.medium))
-                            .frame(width: 72, alignment: .leading)
-                        DatePicker("", selection: $meetingEnd).labelsHidden()
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("DURATION")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("Ends \(meetingEnd.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 6) {
+                            ForEach([15, 30, 45, 60, 90], id: \.self) { mins in
+                                let isMatch = abs(meetingEnd.timeIntervalSince(meetingStart) - Double(mins * 60)) < 120
+                                AegisFilterPillButton(title: "\(mins)m", isSelected: isMatch) {
+                                    meetingEnd = meetingStart.addingTimeInterval(TimeInterval(mins * 60))
+                                }
+                            }
+                        }
                     }
                     Divider().opacity(0.35)
                     HStack(spacing: 8) {
@@ -808,5 +820,206 @@ struct PlannerView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 60)
+    }
+}
+
+// MARK: - Modern Linear / Noura Date & Time Picker (Zero Legacy AppKit Steppers!)
+
+struct AegisModernDateTimePicker: View {
+    @Binding var date: Date
+    var showQuickPresets: Bool = true
+
+    @State private var isShowingCalendarPopover: Bool = false
+    @State private var isShowingTimePopover: Bool = false
+    @State private var popoverMonth: Date = Date()
+
+    private var accent: Color { AegisThemeManager.shared.accentColor }
+
+    private var timeSlots: [(hour: Int, minute: Int, label: String)] {
+        var slots: [(Int, Int, String)] = []
+        for h in 7...22 {
+            for m in [0, 30] {
+                slots.append((h, m, String(format: "%02d:%02d", h, m)))
+            }
+        }
+        return slots
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showQuickPresets {
+                HStack(spacing: 6) {
+                    presetButton("Today", daysOffset: 0)
+                    presetButton("Tomorrow", daysOffset: 1)
+                    presetButton("+3 Days", daysOffset: 3)
+                    presetButton("Next Week", daysOffset: 7)
+                }
+            }
+
+            HStack(spacing: 8) {
+                // Clean Date Pill Button -> Popover Month Grid
+                Button {
+                    popoverMonth = date
+                    isShowingCalendarPopover.toggle()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "calendar")
+                            .foregroundStyle(accent)
+                        Text(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()))
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: AegisDS.buttonHeight)
+                    .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $isShowingCalendarPopover, arrowEdge: .bottom) {
+                    miniCalendarPopover
+                }
+
+                // Clean Time Pill Button -> Popover Time Slot List
+                Button {
+                    isShowingTimePopover.toggle()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "clock")
+                            .foregroundStyle(accent)
+                        Text(date.formatted(date: .omitted, time: .shortened))
+                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: AegisDS.buttonHeight)
+                    .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $isShowingTimePopover, arrowEdge: .bottom) {
+                    timeSlotPopover
+                }
+
+                Spacer()
+            }
+        }
+    }
+
+    private func presetButton(_ title: String, daysOffset: Int) -> some View {
+        let cal = Calendar.current
+        let targetDay = cal.date(byAdding: .day, value: daysOffset, to: Date()) ?? Date()
+        let isMatch = cal.isDate(date, inSameDayAs: targetDay)
+        return AegisFilterPillButton(title: title, isSelected: isMatch) {
+            let comps = cal.dateComponents([.hour, .minute], from: date)
+            var newComps = cal.dateComponents([.year, .month, .day], from: targetDay)
+            newComps.hour = comps.hour ?? 10
+            newComps.minute = comps.minute ?? 0
+            if let updated = cal.date(from: newComps) {
+                date = updated
+            }
+        }
+    }
+
+    private var miniCalendarPopover: some View {
+        let cal = Calendar.current
+        let weekdays = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+        let days = monthCells(for: popoverMonth)
+
+        return VStack(spacing: 12) {
+            HStack {
+                Text(popoverMonth.formatted(.dateTime.month(.wide).year()))
+                    .font(.callout.bold())
+                Spacer()
+                Button {
+                    popoverMonth = cal.date(byAdding: .month, value: -1, to: popoverMonth) ?? popoverMonth
+                } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(AegisIconButtonStyle())
+
+                Button {
+                    popoverMonth = cal.date(byAdding: .month, value: 1, to: popoverMonth) ?? popoverMonth
+                } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(AegisIconButtonStyle())
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                ForEach(weekdays, id: \.self) { wd in
+                    Text(wd)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                }
+                ForEach(days.indices, id: \.self) { idx in
+                    if let d = days[idx] {
+                        let isSelected = cal.isDate(d, inSameDayAs: date)
+                        let isToday = cal.isDateInToday(d)
+                        Button {
+                            let timeComps = cal.dateComponents([.hour, .minute], from: date)
+                            var dc = cal.dateComponents([.year, .month, .day], from: d)
+                            dc.hour = timeComps.hour ?? 10
+                            dc.minute = timeComps.minute ?? 0
+                            if let updated = cal.date(from: dc) {
+                                date = updated
+                            }
+                            isShowingCalendarPopover = false
+                        } label: {
+                            Text("\(cal.component(.day, from: d))")
+                                .font(.system(size: 12, weight: isSelected || isToday ? .bold : .medium, design: .rounded))
+                                .foregroundStyle(isSelected ? .white : (isToday ? accent : .primary))
+                                .frame(width: 30, height: 30)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? accent : (isToday ? accent.opacity(0.14) : Color.clear)))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Color.clear.frame(height: 30)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 260)
+    }
+
+    private var timeSlotPopover: some View {
+        let cal = Calendar.current
+        let curH = cal.component(.hour, from: date)
+        let curM = cal.component(.minute, from: date)
+
+        return ScrollView {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(timeSlots, id: \.label) { slot in
+                    let isSelected = (slot.hour == curH && abs(slot.minute - curM) < 15)
+                    Button {
+                        var dc = cal.dateComponents([.year, .month, .day], from: date)
+                        dc.hour = slot.hour
+                        dc.minute = slot.minute
+                        if let updated = cal.date(from: dc) {
+                            date = updated
+                        }
+                        isShowingTimePopover = false
+                    } label: {
+                        Text(slot.label)
+                            .font(.system(size: 12.5, weight: isSelected ? .bold : .medium, design: .monospaced))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? accent : AegisDS.subtleFill))
+                            .foregroundStyle(isSelected ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(12)
+        }
+        .frame(width: 200, height: 260)
+    }
+
+    private func monthCells(for month: Date) -> [Date?] {
+        let cal = Calendar.current
+        guard let range = cal.range(of: .day, in: .month, for: month),
+              let first = cal.date(from: cal.dateComponents([.year, .month], from: month)) else {
+            return []
+        }
+        let leading = (cal.component(.weekday, from: first) + 5) % 7
+        var out: [Date?] = Array(repeating: nil, count: leading)
+        for day in range {
+            if let d = cal.date(byAdding: .day, value: day - 1, to: first) { out.append(d) }
+        }
+        return out
     }
 }
