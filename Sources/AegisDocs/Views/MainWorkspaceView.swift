@@ -458,185 +458,184 @@ struct MainWorkspaceView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
 
-            // Primary Spaces (Noura-style Modular Toggles — hide what you don't need!)
-            VStack(spacing: 3) {
-                let mods = WorkspaceModulesManager.shared
-                let visibleSpaces = WorkspaceSpace.allCases.filter { sp in
-                    switch sp {
-                    case .library: return true
-                    case .planner: return mods.showPlanner
-                    case .graph: return mods.showGraph
-                    case .blueprints: return mods.showBlueprints
-                    case .canvas: return mods.showCanvas
-                    }
-                }
-                ForEach(visibleSpaces) { space in
-                    let isSelected = (selectedSpace == space)
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            selectedSpace = space
-                            if space == .library {
-                                selectedFolderName = nil
-                                store.activeTabID = nil
-                            } else if space == .blueprints {
-                                if store.activeTab?.tabKind != .blueprint {
-                                    store.activeTabID = nil
-                                }
+            // Unified Scrollable Sidebar Navigation (Spaces + Folders + Recent)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Primary Spaces (Noura-style Modular Toggles)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("WORKSPACE")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 3)
+
+                        let mods = WorkspaceModulesManager.shared
+                        let visibleSpaces = WorkspaceSpace.allCases.filter { sp in
+                            switch sp {
+                            case .library: return true
+                            case .planner: return mods.showPlanner
+                            case .graph: return mods.showGraph
+                            case .blueprints: return mods.showBlueprints
+                            case .canvas: return mods.showCanvas
                             }
                         }
-                    } label: {
-                        let isHighlighted = isSelected && (space != .library || selectedFolderName == nil)
-                        HStack(spacing: 10) {
-                            Image(systemName: space.icon)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(isHighlighted ? accentViolet : .secondary)
-                                .frame(width: 20, height: 20)
-                            Text(space.rawValue)
-                                .font(.system(size: 13.5, weight: isHighlighted ? .semibold : .medium))
-                                .foregroundStyle(isHighlighted ? Color.primary : Color.primary.opacity(0.8))
-                            Spacer()
-                            if space == .library && !store.items.isEmpty {
-                                Text("\(store.items.count)")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                            } else if space == .blueprints && !store.blueprints.isEmpty {
-                                Text("\(store.blueprints.count)")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9)
-                                .fill(isHighlighted ? accentViolet.opacity(0.13) : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-
-            Divider()
-                .opacity(0.45)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 12)
-
-            // Folders / Groups Section
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("FOLDERS")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(.tertiary)
-                    Spacer()
-                    Button {
-                        isCreatingFolder = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("New Folder / Group")
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 2)
-
-                if store.allFolderNames.isEmpty {
-                    Button {
-                        isCreatingFolder = true
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "folder.badge.plus")
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                                .frame(width: 20, height: 20)
-                            Text("New Folder...")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.tertiary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 12)
-                } else {
-                    VStack(spacing: 2) {
-                        ForEach(store.allFolderNames, id: \.self) { folder in
-                            let isFolderActive = (selectedSpace == .library && selectedFolderName == folder)
-                            let count = store.items.filter { $0.folderName?.caseInsensitiveCompare(folder) == .orderedSame }.count
+                        ForEach(visibleSpaces) { space in
+                            let isSelected = (selectedSpace == space)
                             Button {
-                                selectedSpace = .library
-                                selectedFolderName = folder
-                                store.activeTabID = nil
+                                withAnimation(.easeInOut(duration: 0.14)) {
+                                    selectedSpace = space
+                                    if space == .library {
+                                        selectedFolderName = nil
+                                        store.activeTabID = nil
+                                    } else if space == .blueprints {
+                                        if store.activeTab?.tabKind != .blueprint {
+                                            store.activeTabID = nil
+                                        }
+                                    }
+                                }
                             } label: {
+                                let isHighlighted = isSelected && (space != .library || selectedFolderName == nil)
                                 HStack(spacing: 10) {
-                                    Image(systemName: "folder")
-                                        .font(.system(size: 13.5, weight: .medium))
-                                        .foregroundStyle(isFolderActive ? accentViolet : .secondary)
+                                    Image(systemName: space.icon)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(isHighlighted ? accentViolet : .secondary)
                                         .frame(width: 20, height: 20)
-                                    Text(folder)
-                                        .font(.system(size: 13, weight: isFolderActive ? .semibold : .regular))
-                                        .foregroundStyle(isFolderActive ? Color.primary : Color.primary.opacity(0.82))
-                                        .lineLimit(1)
+                                    Text(space.rawValue)
+                                        .font(.system(size: 13.5, weight: isHighlighted ? .semibold : .medium))
+                                        .foregroundStyle(isHighlighted ? Color.primary : Color.primary.opacity(0.82))
                                     Spacer()
-                                    if count > 0 {
-                                        Text("\(count)")
+                                    if space == .library && !store.items.isEmpty {
+                                        Text("\(store.items.count)")
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(.tertiary)
+                                    } else if space == .blueprints && !store.blueprints.isEmpty {
+                                        Text("\(store.blueprints.count)")
                                             .font(.system(size: 11, design: .monospaced))
                                             .foregroundStyle(.tertiary)
                                     }
                                 }
                                 .padding(.horizontal, 12)
-                                .frame(height: 34)
+                                .frame(height: 35)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 9)
-                                        .fill(isFolderActive ? accentViolet.opacity(0.13) : Color.clear)
+                                    RoundedRectangle(cornerRadius: AegisDS.controlRadius)
+                                        .fill(isHighlighted ? accentViolet.opacity(0.13) : Color.clear)
                                 )
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .contextMenu {
+                        }
+                    }
+
+                    // Folders / Groups Section
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text("FOLDERS")
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(0.6)
+                                .foregroundStyle(.tertiary)
+                            Spacer()
+                            Button {
+                                isCreatingFolder = true
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("New Folder / Group")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 3)
+
+                        if store.allFolderNames.isEmpty {
+                            Button {
+                                isCreatingFolder = true
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "folder.badge.plus")
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 20, height: 20)
+                                    Text("New Folder...")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(.tertiary)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(height: 33)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            ForEach(store.allFolderNames, id: \.self) { folder in
+                                let isFolderActive = (selectedSpace == .library && selectedFolderName == folder)
+                                let count = store.items.filter { $0.folderName?.caseInsensitiveCompare(folder) == .orderedSame }.count
                                 Button {
                                     selectedSpace = .library
-                                    store.createInstantMarkdownNote(folderName: folder)
+                                    selectedFolderName = folder
+                                    store.activeTabID = nil
                                 } label: {
-                                    Label("New Note in \(folder)", systemImage: "square.and.pencil")
+                                    HStack(spacing: 10) {
+                                        Image(systemName: isFolderActive ? "folder.fill" : "folder")
+                                            .font(.system(size: 13.5, weight: .medium))
+                                            .foregroundStyle(isFolderActive ? accentViolet : .secondary)
+                                            .frame(width: 20, height: 20)
+                                        Text(folder)
+                                            .font(.system(size: 13, weight: isFolderActive ? .semibold : .regular))
+                                            .foregroundStyle(isFolderActive ? Color.primary : Color.primary.opacity(0.82))
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if count > 0 {
+                                            Text("\(count)")
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 33)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: AegisDS.controlRadius)
+                                            .fill(isFolderActive ? accentViolet.opacity(0.13) : Color.clear)
+                                    )
+                                    .contentShape(Rectangle())
                                 }
-                                Divider()
-                                Button(role: .destructive) {
-                                    if selectedFolderName == folder { selectedFolderName = nil }
-                                    store.deleteFolder(named: folder)
-                                } label: {
-                                    Label("Delete Folder", systemImage: "trash")
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button {
+                                        selectedSpace = .library
+                                        store.createInstantMarkdownNote(folderName: folder)
+                                    } label: {
+                                        Label("New Note in \(folder)", systemImage: "square.and.pencil")
+                                    }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        if selectedFolderName == folder { selectedFolderName = nil }
+                                        store.deleteFolder(named: folder)
+                                    } label: {
+                                        Label("Delete Folder", systemImage: "trash")
+                                    }
                                 }
                             }
                         }
                     }
-                    .padding(.horizontal, 12)
-                }
-            }
-            .padding(.bottom, 10)
 
-            // Clean "Recent" Quick Jump (max 6 items — never overwhelming)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("RECENT")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 2)
+                    // Clean "Recent" Quick Jump
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("RECENT")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 3)
 
-                if recentItems.isEmpty {
-                    Text("Your recent notes will appear here")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 4)
-                } else {
-                    ScrollView {
-                        VStack(spacing: 2) {
+                        if recentItems.isEmpty {
+                            Text("Recent notes appear here")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                        } else {
                             ForEach(Array(recentItems)) { item in
                                 let isActive = (selectedSpace == .library && store.activeTab?.itemID == item.id)
                                 Button {
@@ -645,7 +644,7 @@ struct MainWorkspaceView: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: outlineIcon(for: item.kind))
-                                            .font(.system(size: 13.5, weight: .medium))
+                                            .font(.system(size: 13, weight: .medium))
                                             .foregroundStyle(isActive ? accentViolet : .secondary)
                                             .frame(width: 20, height: 20)
                                         Text(item.title)
@@ -655,9 +654,9 @@ struct MainWorkspaceView: View {
                                         Spacer()
                                     }
                                     .padding(.horizontal, 12)
-                                    .frame(height: 34)
+                                    .frame(height: 32)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 9)
+                                        RoundedRectangle(cornerRadius: AegisDS.controlRadius)
                                             .fill(isActive ? accentViolet.opacity(0.13) : Color.clear)
                                     )
                                     .contentShape(Rectangle())
@@ -672,12 +671,12 @@ struct MainWorkspaceView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 12)
                     }
                 }
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 16)
             }
-
-            Spacer(minLength: 8)
 
             Divider().opacity(0.45)
 
@@ -1010,42 +1009,63 @@ struct MainWorkspaceView: View {
                 } else {
                     if libraryFilter == .courses {
                         Button {
-                            store.isShowingDocsetCatalog = true
-                        } label: {
-                            Label("Docs Packs", systemImage: "arrow.down.circle")
-                        }
-                        .buttonStyle(AegisSecondaryButtonStyle())
-
-                        Button {
                             store.isPresentingNewCourseSheet = true
                         } label: {
                             Label("New Course", systemImage: "graduationcap")
                         }
                         .buttonStyle(AegisPrimaryButtonStyle())
                     } else {
-                        Button {
-                            store.isShowingDocsetCatalog = true
+                        Menu {
+                            Button {
+                                store.newItemPresetKind = .snippet
+                                store.newItemPresetURL = nil
+                                store.newItemPresetTitle = nil
+                                store.isPresentingNewItemSheet = true
+                            } label: {
+                                Label("New Code Snippet", systemImage: "chevron.left.forwardslash.chevron.right")
+                            }
+                            Button {
+                                store.newItemPresetKind = .url
+                                store.newItemPresetURL = nil
+                                store.newItemPresetTitle = nil
+                                store.isPresentingNewItemSheet = true
+                            } label: {
+                                Label("New Web Bookmark", systemImage: "globe")
+                            }
+                            Button {
+                                store.isPresentingNewCourseSheet = true
+                            } label: {
+                                Label("New Learning Course", systemImage: "graduationcap")
+                            }
+                            Divider()
+                            Button {
+                                isCreatingFolder = true
+                            } label: {
+                                Label("New Folder", systemImage: "folder.badge.plus")
+                            }
+                            Button {
+                                store.importMarkdownVaultFromPanel()
+                            } label: {
+                                Label("Import Vault (.md / .zip)...", systemImage: "tray.and.arrow.down")
+                            }
                         } label: {
-                            Label("Docs Packs", systemImage: "arrow.down.circle")
+                            HStack(spacing: 6) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("Add")
+                                    .font(.system(size: 13, weight: .medium))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: AegisDS.buttonHeight)
+                            .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
+                            .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
                         }
-                        .buttonStyle(AegisSecondaryButtonStyle())
-
-                        Button {
-                            isCreatingFolder = true
-                        } label: {
-                            Label("New Folder", systemImage: "folder.badge.plus")
-                        }
-                        .buttonStyle(AegisSecondaryButtonStyle())
-
-                        Button {
-                            store.newItemPresetKind = .snippet
-                            store.newItemPresetURL = nil
-                            store.newItemPresetTitle = nil
-                            store.isPresentingNewItemSheet = true
-                        } label: {
-                            Label("New Snippet", systemImage: "chevron.left.forwardslash.chevron.right")
-                        }
-                        .buttonStyle(AegisSecondaryButtonStyle())
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
 
                         Button {
                             store.createInstantMarkdownNote(folderName: selectedFolderName)
@@ -1266,9 +1286,10 @@ struct MainWorkspaceView: View {
                     }
                 }
             }
+            .frame(maxWidth: AegisDS.contentMaxWidth, alignment: .leading)
             .padding(.horizontal, AegisDS.pageHorizontal)
             .padding(.vertical, AegisDS.pageVertical)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
@@ -1367,9 +1388,7 @@ struct MainWorkspaceView: View {
             }
         }
         .padding(AegisDS.cardPadding)
-        .background(AegisDS.cardFill)
-        .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+        .aegisHoverCard()
     }
 
     private func docsPackListRow(_ pack: DocsetPack) -> some View {
@@ -1433,47 +1452,60 @@ struct MainWorkspaceView: View {
             }
         }
         .padding(14)
-        .background(AegisDS.cardFill)
-        .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+        .aegisHoverCard(cornerRadius: 12)
     }
 
     private func libraryDocListRow(_ item: DocItem) -> some View {
         let allTags = Array(Set(item.tags + KnowledgeGraphEngine.extractInlineTags(from: item.notesMarkdown))).sorted()
+        let excerpt: String = {
+            let raw = item.subtitle.isEmpty ? (item.notesMarkdown.isEmpty ? item.code : item.notesMarkdown) : item.subtitle
+            return raw.replacingOccurrences(of: "#", with: "")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }()
 
         return Button {
             store.openInTab(item)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 Image(systemName: outlineIcon(for: item.kind))
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(item.kind.badgeColor)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 34, height: 34)
+                    .background(item.kind.badgeColor.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if !item.subtitle.isEmpty {
-                        Text(item.subtitle)
-                            .font(.caption)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(item.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if item.isFavorite {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.yellow)
+                        }
+                    }
+                    if !excerpt.isEmpty {
+                        Text(excerpt)
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
 
-                Spacer(minLength: 12)
+                Spacer(minLength: 16)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if let folder = item.folderName, !folder.isEmpty {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 4) {
                             Image(systemName: "folder")
-                                .font(.system(size: 9))
+                                .font(.system(size: 9.5))
                             Text(folder)
-                                .font(.caption2)
+                                .font(.system(size: 11, weight: .medium))
                         }
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(AegisDS.subtleFill)
                         .foregroundStyle(.secondary)
@@ -1481,43 +1513,38 @@ struct MainWorkspaceView: View {
                     }
 
                     if let st = item.docStatus {
-                        Text(st.rawValue)
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(st.color.opacity(0.15))
-                            .foregroundStyle(st.color)
-                            .clipShape(Capsule())
+                        HStack(spacing: 4) {
+                            Circle().fill(st.color).frame(width: 6, height: 6)
+                            Text(st.rawValue)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(st.color)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(st.color.opacity(0.12))
+                        .clipShape(Capsule())
                     }
 
                     ForEach(allTags.prefix(2), id: \.self) { tag in
                         Text("#\(tag)")
-                            .font(.caption2)
-                            .padding(.horizontal, 6)
+                            .font(.system(size: 11))
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(AegisDS.subtleFill)
                             .foregroundStyle(.secondary)
                             .clipShape(Capsule())
                     }
 
-                    Text(item.kind.shortLabel)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(item.kind.badgeColor)
-                        .frame(width: 48, alignment: .trailing)
-
-                    if item.isFavorite {
-                        Image(systemName: "star.fill")
-                            .font(.caption)
-                            .foregroundStyle(.yellow)
-                    }
+                    Text(item.updatedAt, format: .dateTime.month(.abbreviated).day())
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 52, alignment: .trailing)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AegisDS.cardFill)
-            .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
-            .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+            .aegisHoverCard(cornerRadius: 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1587,74 +1614,97 @@ struct MainWorkspaceView: View {
         return Button {
             store.openInTab(item)
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                // Top Row: Subtle Type + Date + Favorite
                 HStack(spacing: 7) {
                     Image(systemName: outlineIcon(for: item.kind))
-                        .font(.callout)
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(item.kind.badgeColor)
+                        .frame(width: 24, height: 24)
+                        .background(item.kind.badgeColor.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+
                     Text(item.kind.shortLabel)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(item.kind.badgeColor)
-                    if let folder = item.folderName, !folder.isEmpty {
-                        HStack(spacing: 3) {
-                            Image(systemName: "folder")
-                                .font(.system(size: 9))
-                            Text(folder)
-                                .font(.caption2)
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .clipShape(Capsule())
-                    }
-                    if let st = item.docStatus {
-                        Text(st.rawValue)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(st.color.opacity(0.15))
-                            .foregroundStyle(st.color)
-                            .clipShape(Capsule())
-                    }
+
                     Spacer()
+
+                    Text(item.updatedAt, format: .dateTime.month(.abbreviated).day())
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+
                     if item.isFavorite {
                         Image(systemName: "star.fill")
-                            .font(.caption)
+                            .font(.system(size: 11))
                             .foregroundStyle(.yellow)
                     }
                 }
 
-                Text(item.title)
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                // Middle: High-Contrast Title + Readable Excerpt
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(item.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
 
-                Text(previewText.isEmpty ? "Click to open and start writing..." : previewText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .frame(minHeight: 28, alignment: .topLeading)
-
-                if !allTags.isEmpty {
-                    HStack(spacing: 5) {
-                        ForEach(allTags.prefix(3), id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.caption2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.primary.opacity(0.06))
-                                .foregroundStyle(.secondary)
-                                .clipShape(Capsule())
-                        }
-                    }
+                    Text(previewText.isEmpty ? "Click to open and start writing..." : previewText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(3.5)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                 }
+
+                Spacer(minLength: 4)
+
+                // Footer: Folder + Status + Tags (pinned cleanly to bottom for uniform card heights)
+                HStack(spacing: 6) {
+                    if let folder = item.folderName, !folder.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 9.5))
+                            Text(folder)
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(AegisDS.subtleFill)
+                        .foregroundStyle(.secondary)
+                        .clipShape(Capsule())
+                    }
+
+                    if let st = item.docStatus {
+                        HStack(spacing: 4) {
+                            Circle().fill(st.color).frame(width: 6, height: 6)
+                            Text(st.rawValue)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(st.color)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(st.color.opacity(0.12))
+                        .clipShape(Capsule())
+                    }
+
+                    ForEach(allTags.prefix(2), id: \.self) { tag in
+                        Text("#\(tag)")
+                            .font(.system(size: 11))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(AegisDS.subtleFill)
+                            .foregroundStyle(.secondary)
+                            .clipShape(Capsule())
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 22)
             }
             .padding(AegisDS.cardPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AegisDS.cardFill)
-            .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+            .frame(maxWidth: .infinity, minHeight: 152, alignment: .topLeading)
+            .aegisHoverCard()
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu {

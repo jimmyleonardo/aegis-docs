@@ -40,11 +40,23 @@ struct MarkdownNoteEditorView: View {
     @State private var draftGitCommit: String? = nil
     @State private var gitFreshness: GitFreshnessStatus = .unpinned
     @State private var dictation = VoiceDictationService()
+    @State private var isShowingFindBar: Bool = false
+    @State private var findQuery: String = ""
+    @State private var replaceQuery: String = ""
+    @State private var findCaseSensitive: Bool = false
+    @State private var activeMatchIndex: Int = 0
+    @State private var isShowingOutline: Bool = false
+    @State private var requestedScrollHeadingID: String? = nil
     @FocusState private var isTitleFocused: Bool
+    @FocusState private var isFindFieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             topToolbar
+            if isShowingFindBar {
+                findAndReplaceBar
+                Divider().opacity(0.5)
+            }
             if dictation.isRecording || dictation.errorMessage != nil {
                 HStack(spacing: 8) {
                     if dictation.isRecording {
@@ -73,39 +85,49 @@ struct MarkdownNoteEditorView: View {
             }
             Divider()
 
-            // Main Obsidian/Notion Page Area
-            VStack(spacing: 0) {
-                pageHeader
-                    .frame(maxWidth: mode == .split ? .infinity : 760, alignment: .leading)
-                    .padding(.horizontal, 32)
-                    .padding(.top, 24)
-                    .padding(.bottom, 14)
+            // Main Obsidian/Notion Page Area (+ optional collapsible Outline TOC)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    pageHeader
+                        .frame(maxWidth: mode == .split ? .infinity : AegisDS.readingMaxWidth, alignment: .leading)
+                        .padding(.horizontal, 40)
+                        .padding(.top, 28)
+                        .padding(.bottom, 16)
 
-                Divider()
-                    .opacity(0.45)
-                    .frame(maxWidth: mode == .split ? .infinity : 760)
-                    .padding(.horizontal, 32)
+                    Divider()
+                        .opacity(0.45)
+                        .frame(maxWidth: mode == .split ? .infinity : AegisDS.readingMaxWidth)
+                        .padding(.horizontal, 40)
 
-                Group {
-                    switch mode {
-                    case .edit:
-                        markdownEditorPane
-                            .frame(maxWidth: 760)
-                            .frame(maxWidth: .infinity)
-                    case .preview:
-                        markdownPreviewPane
-                    case .split:
-                        HSplitView {
+                    Group {
+                        switch mode {
+                        case .edit:
                             markdownEditorPane
-                                .frame(minWidth: 260, maxWidth: .infinity)
+                                .frame(maxWidth: AegisDS.readingMaxWidth)
+                                .frame(maxWidth: .infinity)
+                        case .preview:
                             markdownPreviewPane
-                                .frame(minWidth: 260, maxWidth: .infinity)
+                        case .split:
+                            HSplitView {
+                                markdownEditorPane
+                                    .frame(minWidth: 260, maxWidth: .infinity)
+                                markdownPreviewPane
+                                    .frame(minWidth: 260, maxWidth: .infinity)
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor))
+
+                if isShowingOutline {
+                    Divider().opacity(0.5)
+                    outlineSidebar
+                        .frame(width: 224)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
-            .background(Color(nsColor: .textBackgroundColor))
+            .animation(.easeInOut(duration: 0.18), value: isShowingOutline)
         }
         .onAppear {
             loadFromItem(item)
@@ -146,37 +168,70 @@ struct MarkdownNoteEditorView: View {
 
             Divider().frame(height: 18)
 
-            // Quick Markdown formatting helpers — 100% unified AegisDS button styles
+            // Calm, Decluttered Formatting Controls (Apple Notes / Craft style)
             HStack(spacing: 6) {
-                Button { appendSnippet("\n# ") } label: {
-                    Text("H1").font(.system(size: 12, weight: .bold))
+                Menu {
+                    Button { appendSnippet("\n# ") } label: {
+                        Label("Heading 1", systemImage: "textformat.size.larger")
+                    }
+                    Button { appendSnippet("\n## ") } label: {
+                        Label("Heading 2", systemImage: "textformat.size")
+                    }
+                    Button { appendSnippet("**bold**") } label: {
+                        Label("Bold Text", systemImage: "bold")
+                    }
+                    Divider()
+                    Button { appendSnippet("\n```swift\n\n```\n") } label: {
+                        Label("Code Block", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    Button { appendSnippet("\n```mermaid\ngraph LR\n  A[Start] --> B[End]\n```\n") } label: {
+                        Label("Mermaid Diagram", systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                    Button { appendSnippet("\n- [ ] ") } label: {
+                        Label("Checklist Item", systemImage: "checklist")
+                    }
+                    Button { appendSnippet("\n> [!NOTE] ") } label: {
+                        Label("Callout Box", systemImage: "info.circle")
+                    }
+                    Button { appendSnippet("\n| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n") } label: {
+                        Label("Markdown Table", systemImage: "tablecells")
+                    }
+                    Divider()
+                    Button {
+                        if let md = store.importImageAttachmentViaPanel() {
+                            appendSnippet("\n\(md)\n")
+                            if mode == .edit { mode = .split }
+                        }
+                    } label: {
+                        Label("Insert Image File...", systemImage: "photo.on.rectangle")
+                    }
+                    Button {
+                        if let md = store.pasteImageAttachmentFromClipboard() {
+                            appendSnippet("\n\(md)\n")
+                            if mode == .edit { mode = .split }
+                        }
+                    } label: {
+                        Label("Paste Image from Clipboard", systemImage: "doc.on.clipboard")
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "textformat")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("Insert")
+                            .font(.system(size: 13, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 11)
+                    .frame(height: AegisDS.buttonHeight)
+                    .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
+                    .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
                 }
-                .buttonStyle(AegisIconButtonStyle())
-                .help("Heading 1")
-
-                Button { appendSnippet("\n## ") } label: {
-                    Text("H2").font(.system(size: 12, weight: .bold))
-                }
-                .buttonStyle(AegisIconButtonStyle())
-                .help("Heading 2")
-
-                Button { appendSnippet("**bold**") } label: {
-                    Image(systemName: "bold")
-                }
-                .buttonStyle(AegisIconButtonStyle())
-                .help("Bold")
-
-                Button { appendSnippet("\n```swift\n\n```\n") } label: {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                }
-                .buttonStyle(AegisIconButtonStyle())
-                .help("Code Block")
-
-                Button { appendSnippet("\n- [ ] ") } label: {
-                    Image(systemName: "checklist")
-                }
-                .buttonStyle(AegisIconButtonStyle())
-                .help("Checklist")
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Insert Headings, Code, Diagrams, Tables, or Images")
 
                 Button {
                     isShowingWikiPicker.toggle()
@@ -188,33 +243,6 @@ struct MarkdownNoteEditorView: View {
                 .popover(isPresented: $isShowingWikiPicker, arrowEdge: .bottom) {
                     wikiLinkPickerPopover
                 }
-
-                Menu {
-                    Button {
-                        if let md = store.importImageAttachmentViaPanel() {
-                            appendSnippet("\n\(md)\n")
-                            if mode == .edit { mode = .split }
-                        }
-                    } label: {
-                        Label("Choose Image File...", systemImage: "photo.on.rectangle")
-                    }
-                    Button {
-                        if let md = store.pasteImageAttachmentFromClipboard() {
-                            appendSnippet("\n\(md)\n")
-                            if mode == .edit { mode = .split }
-                        }
-                    } label: {
-                        Label("Paste Image from Clipboard", systemImage: "doc.on.clipboard")
-                    }
-                } label: {
-                    Image(systemName: "photo")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: AegisDS.buttonHeight, height: AegisDS.buttonHeight)
-                .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
-                .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
-                .help("Insert or Paste Image (auto-synced with iCloud)")
 
                 if WorkspaceModulesManager.shared.enableVoiceDictation {
                     Button {
@@ -237,6 +265,30 @@ struct MarkdownNoteEditorView: View {
                     .foregroundStyle(isDirty ? .orange : .secondary)
 
                 Button {
+                    isShowingFindBar.toggle()
+                    if isShowingFindBar {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            isFindFieldFocused = true
+                        }
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(AegisIconButtonStyle(tint: isShowingFindBar ? AegisDS.accent : .primary))
+                .keyboardShortcut("f", modifiers: .command)
+                .help("Find & Replace (⌘F)")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isShowingOutline.toggle()
+                    }
+                } label: {
+                    Image(systemName: "list.bullet.indent")
+                }
+                .buttonStyle(AegisIconButtonStyle(tint: isShowingOutline ? AegisDS.accent : .primary))
+                .help("Outline / Table of Contents")
+
+                Button {
                     isShowingHistory = true
                 } label: {
                     Image(systemName: "clock.arrow.circlepath")
@@ -252,20 +304,34 @@ struct MarkdownNoteEditorView: View {
                 .buttonStyle(AegisIconButtonStyle(tint: item.isFavorite ? .yellow : .secondary))
                 .help("Favorite Note")
 
-                Button {
-                    exportAsMarkdownFile()
+                Menu {
+                    Button {
+                        exportAsMarkdownFile()
+                    } label: {
+                        Label("Export as Markdown (.md)...", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        pinSourceFileFromPanel()
+                    } label: {
+                        Label("Pin to Local Source File...", systemImage: "pin")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        isConfirmingDelete = true
+                    } label: {
+                        Label("Delete Note", systemImage: "trash")
+                    }
                 } label: {
-                    Label("Export .md", systemImage: "square.and.arrow.up")
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .frame(width: AegisDS.buttonHeight, height: AegisDS.buttonHeight)
+                        .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
+                        .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
                 }
-                .buttonStyle(AegisSecondaryButtonStyle())
-
-                Button(role: .destructive) {
-                    isConfirmingDelete = true
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(AegisIconButtonStyle(isDestructive: true))
-                .help("Delete Note")
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More Note Actions")
             }
         }
         .padding(.horizontal, AegisDS.topBarHorizontal)
@@ -552,10 +618,11 @@ struct MarkdownNoteEditorView: View {
                 }
 
                 TextEditor(text: $draftMarkdown)
-                    .font(.system(size: 14, design: .monospaced))
+                    .font(.system(size: 14.5, design: .monospaced))
+                    .lineSpacing(5)
                     .scrollContentBackground(.hidden)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 14)
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 18)
                     .onChange(of: draftMarkdown) { _, _ in scheduleAutoSave() }
             }
         }
@@ -678,22 +745,295 @@ struct MarkdownNoteEditorView: View {
     }
 
     private var markdownPreviewPane: some View {
-        ScrollView {
-            ObsidianMarkdownRenderer(
-                markdown: draftMarkdown,
-                onTapWikiLink: { wikiTarget in
-                    store.openOrCreateWikiLink(title: wikiTarget)
-                },
-                onToggleChecklistLine: { lineIndex in
-                    toggleChecklist(at: lineIndex)
+        ScrollViewReader { proxy in
+            ScrollView {
+                ObsidianMarkdownRenderer(
+                    markdown: draftMarkdown,
+                    onTapWikiLink: { wikiTarget in
+                        store.openOrCreateWikiLink(title: wikiTarget)
+                    },
+                    onToggleChecklistLine: { lineIndex in
+                        toggleChecklist(at: lineIndex)
+                    }
+                )
+                .frame(maxWidth: mode == .split ? .infinity : AegisDS.readingMaxWidth, alignment: .leading)
+                .padding(.horizontal, 40)
+                .padding(.vertical, 26)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+            .onChange(of: requestedScrollHeadingID) { _, targetID in
+                guard let targetID else { return }
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    proxy.scrollTo(targetID, anchor: .top)
                 }
-            )
-            .frame(maxWidth: mode == .split ? .infinity : 760, alignment: .leading)
-            .padding(.horizontal, 32)
-            .padding(.vertical, 20)
-            .frame(maxWidth: .infinity)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    requestedScrollHeadingID = nil
+                }
+            }
         }
-        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    // MARK: - Find & Replace Bar (⌘F)
+
+    private var findMatchRanges: [Range<String.Index>] {
+        guard !findQuery.isEmpty else { return [] }
+        let options: String.CompareOptions = findCaseSensitive ? [] : [.caseInsensitive]
+        var ranges: [Range<String.Index>] = []
+        var searchStart = draftMarkdown.startIndex
+        while searchStart < draftMarkdown.endIndex,
+              let range = draftMarkdown.range(of: findQuery, options: options, range: searchStart..<draftMarkdown.endIndex) {
+            ranges.append(range)
+            searchStart = range.upperBound
+        }
+        return ranges
+    }
+
+    private func matchLineContext(for range: Range<String.Index>) -> (lineNumber: Int, snippet: String) {
+        let prefix = draftMarkdown[..<range.lowerBound]
+        let lineNum = prefix.filter { $0 == "\n" }.count + 1
+        let lineStart = prefix.lastIndex(of: "\n").map { draftMarkdown.index(after: $0) } ?? draftMarkdown.startIndex
+        let lineEnd = draftMarkdown[range.upperBound...].firstIndex(of: "\n") ?? draftMarkdown.endIndex
+        let lineText = String(draftMarkdown[lineStart..<lineEnd]).trimmingCharacters(in: .whitespaces)
+        return (lineNum, lineText)
+    }
+
+    private var findAndReplaceBar: some View {
+        let matches = findMatchRanges
+        let safeIndex = matches.isEmpty ? 0 : min(activeMatchIndex, matches.count - 1)
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Find in note...", text: $findQuery)
+                        .textFieldStyle(AegisTextFieldStyle())
+                        .focused($isFindFieldFocused)
+                        .onChange(of: findQuery) { _, _ in activeMatchIndex = 0 }
+                        .onSubmit {
+                            if !matches.isEmpty {
+                                activeMatchIndex = (safeIndex + 1) % matches.count
+                            }
+                        }
+                }
+                .frame(maxWidth: 260)
+
+                Text(findQuery.isEmpty ? "Type to search" : (matches.isEmpty ? "No matches" : "\(safeIndex + 1) / \(matches.count)"))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(matches.isEmpty && !findQuery.isEmpty ? .orange : .secondary)
+                    .frame(minWidth: 74, alignment: .center)
+
+                Button {
+                    guard !matches.isEmpty else { return }
+                    activeMatchIndex = (safeIndex - 1 + matches.count) % matches.count
+                } label: {
+                    Image(systemName: "chevron.up")
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .disabled(matches.isEmpty)
+                .help("Previous Match")
+
+                Button {
+                    guard !matches.isEmpty else { return }
+                    activeMatchIndex = (safeIndex + 1) % matches.count
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .disabled(matches.isEmpty)
+                .help("Next Match")
+
+                Button {
+                    findCaseSensitive.toggle()
+                    activeMatchIndex = 0
+                } label: {
+                    Text("Aa").font(.system(size: 11.5, weight: .bold))
+                }
+                .buttonStyle(AegisIconButtonStyle(tint: findCaseSensitive ? AegisDS.accent : .secondary))
+                .help("Match Case")
+
+                Divider().frame(height: 18)
+
+                TextField("Replace with...", text: $replaceQuery)
+                    .textFieldStyle(AegisTextFieldStyle())
+                    .frame(maxWidth: 200)
+
+                Button("Replace") {
+                    replaceCurrentMatch(matches: matches, index: safeIndex)
+                }
+                .buttonStyle(AegisSecondaryButtonStyle())
+                .disabled(matches.isEmpty)
+
+                Button("Replace All") {
+                    replaceAllMatches(count: matches.count)
+                }
+                .buttonStyle(AegisPrimaryButtonStyle())
+                .disabled(matches.isEmpty)
+
+                Spacer()
+
+                Button {
+                    isShowingFindBar = false
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(AegisIconButtonStyle())
+                .help("Close Find Bar")
+            }
+
+            if !matches.isEmpty {
+                let ctx = matchLineContext(for: matches[safeIndex])
+                HStack(spacing: 8) {
+                    Text("Line \(ctx.lineNumber)")
+                        .font(.caption2.monospaced().bold())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(AegisDS.accent.opacity(0.16))
+                        .foregroundStyle(AegisDS.accent)
+                        .clipShape(Capsule())
+                    Text(ctx.snippet)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer()
+                }
+            }
+        }
+        .padding(.horizontal, AegisDS.topBarHorizontal)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+    }
+
+    private func replaceCurrentMatch(matches: [Range<String.Index>], index: Int) {
+        guard matches.indices.contains(index) else { return }
+        draftMarkdown.replaceSubrange(matches[index], with: replaceQuery)
+        scheduleAutoSave()
+        let remaining = findMatchRanges.count
+        if remaining == 0 {
+            activeMatchIndex = 0
+        } else {
+            activeMatchIndex = min(index, remaining - 1)
+        }
+    }
+
+    private func replaceAllMatches(count: Int) {
+        guard count > 0, !findQuery.isEmpty else { return }
+        let options: String.CompareOptions = findCaseSensitive ? [] : [.caseInsensitive]
+        draftMarkdown = draftMarkdown.replacingOccurrences(of: findQuery, with: replaceQuery, options: options)
+        activeMatchIndex = 0
+        scheduleAutoSave()
+        store.showToast("Replaced \(count) occurrence\(count == 1 ? "" : "s")")
+    }
+
+    // MARK: - Outline / Table of Contents Sidebar
+
+    private struct OutlineHeading: Identifiable {
+        let id: String
+        let lineIndex: Int
+        let level: Int
+        let title: String
+    }
+
+    private var outlineHeadings: [OutlineHeading] {
+        let lines = draftMarkdown.components(separatedBy: "\n")
+        var result: [OutlineHeading] = []
+        var inCodeFence = false
+        for (idx, raw) in lines.enumerated() {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                inCodeFence.toggle()
+                continue
+            }
+            if inCodeFence { continue }
+            if trimmed.hasPrefix("### ") {
+                result.append(OutlineHeading(id: "heading-line-\(idx)", lineIndex: idx, level: 3, title: String(trimmed.dropFirst(4))))
+            } else if trimmed.hasPrefix("## ") {
+                result.append(OutlineHeading(id: "heading-line-\(idx)", lineIndex: idx, level: 2, title: String(trimmed.dropFirst(3))))
+            } else if trimmed.hasPrefix("# ") {
+                result.append(OutlineHeading(id: "heading-line-\(idx)", lineIndex: idx, level: 1, title: String(trimmed.dropFirst(2))))
+            }
+        }
+        return result
+    }
+
+    private var wordCount: Int {
+        draftMarkdown.split { $0.isWhitespace || $0.isNewline }.count
+    }
+
+    private var outlineSidebar: some View {
+        let headings = outlineHeadings
+        let minutes = max(1, Int(ceil(Double(wordCount) / 200.0)))
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Label("Outline", systemImage: "list.bullet.indent")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(wordCount)w • \(minutes)m")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+
+            Divider().opacity(0.45)
+
+            if headings.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "text.alignleft")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                    Text("No Headings Yet")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("Add # H1, ## H2, or ### H3 headings to navigate your note.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(headings) { h in
+                            Button {
+                                if mode == .edit {
+                                    mode = .split
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                                    requestedScrollHeadingID = h.id
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(h.level == 1 ? AegisDS.accent : Color.secondary.opacity(h.level == 2 ? 0.45 : 0.25))
+                                        .frame(width: 2.5, height: 12)
+                                    Text(h.title)
+                                        .font(.system(size: h.level == 1 ? 12.5 : (h.level == 2 ? 12 : 11.5),
+                                                      weight: h.level == 1 ? .semibold : .regular))
+                                        .foregroundStyle(h.level == 1 ? .primary : .secondary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.leading, CGFloat((h.level - 1) * 10))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(8)
+                }
+            }
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
     }
 
     private func toggleChecklist(at lineIndex: Int) {
@@ -908,7 +1248,7 @@ struct ObsidianMarkdownRenderer: View {
     }
 
     private enum Block: Identifiable {
-        case heading(id: Int, level: Int, text: String)
+        case heading(id: Int, lineIndex: Int, level: Int, text: String)
         case codeBlock(id: Int, language: String, code: String)
         case image(id: Int, alt: String, source: String)
         case callout(id: Int, kind: CalloutKind, text: String)
@@ -921,7 +1261,7 @@ struct ObsidianMarkdownRenderer: View {
 
         var id: Int {
             switch self {
-            case .heading(let id, _, _),
+            case .heading(let id, _, _, _),
                  .codeBlock(let id, _, _),
                  .image(let id, _, _),
                  .callout(let id, _, _),
@@ -938,7 +1278,7 @@ struct ObsidianMarkdownRenderer: View {
 
     var body: some View {
         let blocks = parseBlocks(markdown)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             if blocks.isEmpty {
                 Text("Preview will appear here as you type...")
                     .font(.callout)
@@ -954,33 +1294,65 @@ struct ObsidianMarkdownRenderer: View {
     @ViewBuilder
     private func renderBlock(_ block: Block) -> some View {
         switch block {
-        case .heading(_, let level, let text):
-            Text(inlineAttributed(text))
-                .font(level == 1 ? .title.bold() : (level == 2 ? .title2.bold() : .title3.weight(.semibold)))
-                .padding(.top, level == 1 ? 8 : 4)
-                .textSelection(.enabled)
+        case .heading(_, let lineIndex, let level, let text):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(inlineAttributed(text))
+                    .font(
+                        level == 1
+                        ? .system(size: 25, weight: .bold)
+                        : (level == 2 ? .system(size: 19.5, weight: .bold) : .system(size: 16, weight: .semibold))
+                    )
+                    .textSelection(.enabled)
+                if level == 1 {
+                    Divider().opacity(0.4)
+                }
+            }
+            .padding(.top, level == 1 ? 18 : (level == 2 ? 14 : 10))
+            .id("heading-line-\(lineIndex)")
 
         case .codeBlock(_, let language, let code):
             if language.lowercased() == "mermaid" {
                 MermaidDiagramBlockView(source: code)
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    if !language.isEmpty {
-                        Text(language.uppercased())
-                            .font(.caption2.monospaced().bold())
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text(language.isEmpty ? "CODE" : language.uppercased())
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(code, forType: .string)
+                            store.showToast("Copied code block")
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 10))
+                                Text("Copy")
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.primary.opacity(0.04))
+
+                    Divider().opacity(0.35)
+
                     ScrollView(.horizontal, showsIndicators: false) {
                         Text(SyntaxHighlighter.highlight(code, language: language.isEmpty ? "swift" : language))
                             .font(.system(size: 13, design: .monospaced))
+                            .lineSpacing(4)
                             .textSelection(.enabled)
+                            .padding(14)
                     }
                 }
-                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.18), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: AegisDS.controlRadius))
+                .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
             }
 
         case .image(_, let alt, let source):
@@ -1085,7 +1457,8 @@ struct ObsidianMarkdownRenderer: View {
         let wikiTargets = KnowledgeGraphEngine.extractWikiLinks(from: text)
         VStack(alignment: .leading, spacing: 6) {
             Text(inlineAttributed(text))
-                .font(.body)
+                .font(.system(size: 14.5))
+                .lineSpacing(6)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -1167,11 +1540,11 @@ struct ObsidianMarkdownRenderer: View {
                 blockID += 1
                 continue
             } else if trimmed.hasPrefix("### ") {
-                blocks.append(.heading(id: blockID, level: 3, text: String(trimmed.dropFirst(4))))
+                blocks.append(.heading(id: blockID, lineIndex: idx, level: 3, text: String(trimmed.dropFirst(4))))
             } else if trimmed.hasPrefix("## ") {
-                blocks.append(.heading(id: blockID, level: 2, text: String(trimmed.dropFirst(3))))
+                blocks.append(.heading(id: blockID, lineIndex: idx, level: 2, text: String(trimmed.dropFirst(3))))
             } else if trimmed.hasPrefix("# ") {
-                blocks.append(.heading(id: blockID, level: 1, text: String(trimmed.dropFirst(2))))
+                blocks.append(.heading(id: blockID, lineIndex: idx, level: 1, text: String(trimmed.dropFirst(2))))
             } else if trimmed.hasPrefix("> [!NOTE]") {
                 let body = String(trimmed.dropFirst("> [!NOTE]".count)).trimmingCharacters(in: .whitespaces)
                 blocks.append(.callout(id: blockID, kind: .note, text: body))

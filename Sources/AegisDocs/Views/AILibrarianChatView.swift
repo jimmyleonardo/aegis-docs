@@ -310,11 +310,12 @@ struct AILibrarianChatView: View {
     private func applyProposal(_ proposal: ProposedDocEdit, at index: Int) {
         if let targetID = proposal.targetDocID,
            var existing = store.items.first(where: { $0.id == targetID }) {
+            store.recordManualSnapshot(for: existing, source: "Before AI Edit")
             existing.notesMarkdown = proposal.proposedMarkdown
             existing.updatedAt = Date()
-            store.update(existing)
+            store.update(existing, recordSnapshot: false)
             store.openInTab(existing)
-            store.showToast("Applied AI update to '\(existing.title)'")
+            store.showToast("Applied AI update to '\(existing.title)' (snapshot saved)")
         } else {
             let newDoc = DocItem(
                 title: proposal.title,

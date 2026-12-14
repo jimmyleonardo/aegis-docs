@@ -616,6 +616,16 @@ struct SettingsSheet: View {
             }
 
             settingsActionCard(
+                icon: "folder.badge.plus",
+                color: accent,
+                title: "Import Obsidian / Notion / Markdown Vault",
+                subtitle: "Import a folder of .md files or a Notion .zip export — preserves folders, tags, [[wikilinks]] & local images.",
+                buttonTitle: "Import Vault..."
+            ) {
+                store.importMarkdownVaultFromPanel()
+            }
+
+            settingsActionCard(
                 icon: "folder.badge.gearshape",
                 color: .blue,
                 title: "Export .md Vault Folder",

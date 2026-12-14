@@ -838,6 +838,13 @@ final class DocStore {
         showToast("Restored version from \(snapshot.savedAt.formatted(date: .abbreviated, time: .shortened))")
     }
 
+    func deleteSnapshot(_ snapshot: DocVersionSnapshot) {
+        guard var list = versionHistory[snapshot.docID] else { return }
+        list.removeAll { $0.id == snapshot.id }
+        versionHistory[snapshot.docID] = list
+        saveVersionHistory()
+    }
+
     // MARK: - Smart Developer Templates
 
     func createNoteFromTemplate(_ template: DocTemplate, folderName: String? = nil) {
@@ -2554,6 +2561,388 @@ final class DocStore {
         } catch {
             showToast("Export failed: \(error.localizedDescription)")
         }
+    }
+
+    // MARK: - Import Obsidian Vault / Notion Export / Markdown Folder
+
+    func importMarkdownVaultFromPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Obsidian Vault, Notion Export (.zip), or Markdown Folder"
+        panel.message = "Select a folder containing .md files (or a Notion/Markdown .zip export). Folders, tags, [[wikilinks]], and local images will be imported automatically."
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.zip, .folder]
+        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
+
+        var importRoot = selectedURL
+        var tempUnzipDir: URL? = nil
+
+        // Handle .zip archive (e.g. Notion Export ZIP)
+        if !selectedURL.hasDirectoryPath && selectedURL.pathExtension.lowercased() == "zip" {
+            let tmp = fileManager.temporaryDirectory
+                .appendingPathComponent("aegis-import-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            do {
+                try fileManager.createDirectory(at: tmp, withIntermediateDirectories: true)
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+                proc.arguments = ["-q", "-o", selectedURL.path, "-d", tmp.path]
+                try proc.run()
+                proc.waitUntilExit()
+                guard proc.terminationStatus == 0 else {
+                    try? fileManager.removeItem(at: tmp)
+                    showToast("Failed to unzip archive (code \(proc.terminationStatus))")
+                    return
+                }
+                tempUnzipDir = tmp
+                // If zip contains a single top-level directory, unwrap it so folders stay clean
+                let topEntries = (try? fileManager.contentsOfDirectory(
+                    at: tmp,
+                    includingPropertiesForKeys: [.isDirectoryKey],
+                    options: [.skipsHiddenFiles]
+                )) ?? []
+                if topEntries.count == 1,
+                   (try? topEntries[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                    importRoot = topEntries[0]
+                } else {
+                    importRoot = tmp
+                }
+            } catch {
+                try? fileManager.removeItem(at: tmp)
+                showToast("Unzip failed: \(error.localizedDescription)")
+                return
+            }
+        }
+
+        defer {
+            if let tmp = tempUnzipDir {
+                try? fileManager.removeItem(at: tmp)
+            }
+        }
+
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "svg"]
+        let skipDirs: Set<String> = [".obsidian", ".git", ".trash", "node_modules", "__MACOSX", ".DS_Store"]
+
+        var mdFiles: [URL] = []
+        var imageByRelativePath: [String: URL] = [:]
+        var imageByBasename: [String: URL] = [:]
+
+        if let enumerator = fileManager.enumerator(
+            at: importRoot,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let fileURL as URL in enumerator {
+                let name = fileURL.lastPathComponent
+                if skipDirs.contains(name) {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                let isDir = (try? fileURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                if isDir { continue }
+
+                let ext = fileURL.pathExtension.lowercased()
+                if ext == "md" || ext == "markdown" {
+                    mdFiles.append(fileURL)
+                } else if imageExts.contains(ext) {
+                    let rel = fileURL.path.replacingOccurrences(of: importRoot.path + "/", with: "")
+                    imageByRelativePath[rel.lowercased()] = fileURL
+                    imageByBasename[name.lowercased()] = fileURL
+                }
+            }
+        }
+
+        guard !mdFiles.isEmpty else {
+            showToast("No Markdown (.md) files found in selection")
+            return
+        }
+
+        try? fileManager.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+
+        var copiedImages: [URL: String] = [:] // sourceURL -> attachment filename
+        var importedNotes = 0
+        var updatedNotes = 0
+        var importedFolders: Set<String> = []
+        var importedImagesCount = 0
+
+        for mdURL in mdFiles {
+            guard let rawContent = try? String(contentsOf: mdURL, encoding: .utf8) else { continue }
+
+            // Compute folder name from relative parent path
+            let parentPath = mdURL.deletingLastPathComponent().path
+            let relFolderRaw: String
+            if parentPath == importRoot.path {
+                relFolderRaw = ""
+            } else {
+                relFolderRaw = parentPath.replacingOccurrences(of: importRoot.path + "/", with: "")
+            }
+            let folderParts = relFolderRaw
+                .split(separator: "/")
+                .map { stripNotionUUIDSuffix(String($0)) }
+                .filter { !$0.isEmpty }
+            let folderName: String? = folderParts.isEmpty ? nil : folderParts.joined(separator: "/")
+
+            if let fName = folderName {
+                importedFolders.insert(fName)
+                if !customFolders.contains(where: { $0.caseInsensitiveCompare(fName) == .orderedSame }) {
+                    customFolders.append(fName)
+                }
+            }
+
+            let fileStem = stripNotionUUIDSuffix(mdURL.deletingPathExtension().lastPathComponent)
+            let parsed = parseMarkdownFrontmatter(rawContent)
+            let resolvedTitle = (parsed.title?.isEmpty == false ? parsed.title! : fileStem)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalTitle = resolvedTitle.isEmpty ? "Imported Note" : resolvedTitle
+
+            // Rewrite local images & Notion relative .md links into AegisDocs attachments & [[wikilinks]]
+            let rewriteResult = rewriteImportedMarkdown(
+                parsed.body,
+                mdFileURL: mdURL,
+                vaultRoot: importRoot,
+                imageByRelativePath: imageByRelativePath,
+                imageByBasename: imageByBasename,
+                copiedImages: &copiedImages
+            )
+            importedImagesCount = copiedImages.count
+
+            // Merge frontmatter tags + inline #tags
+            var allTags = Set(parsed.tags)
+            for tag in extractInlineHashtags(from: rewriteResult) {
+                allTags.insert(tag)
+            }
+            let sortedTags = allTags.sorted()
+
+            // Deduplicate by title + folder
+            if let existingIdx = items.firstIndex(where: {
+                $0.kind == .note &&
+                $0.title.caseInsensitiveCompare(finalTitle) == .orderedSame &&
+                ($0.folderName ?? "").caseInsensitiveCompare(folderName ?? "") == .orderedSame
+            }) {
+                recordManualSnapshot(for: items[existingIdx], source: "Pre-Import")
+                items[existingIdx].notesMarkdown = rewriteResult
+                items[existingIdx].tags = Array(Set(items[existingIdx].tags).union(sortedTags)).sorted()
+                items[existingIdx].updatedAt = Date()
+                updatedNotes += 1
+            } else {
+                let note = DocItem(
+                    title: finalTitle,
+                    subtitle: "",
+                    kind: .note,
+                    category: parsed.category ?? .other,
+                    urlString: nil,
+                    code: "",
+                    language: "markdown",
+                    notesMarkdown: rewriteResult,
+                    tags: sortedTags,
+                    folderName: folderName,
+                    isFavorite: false
+                )
+                items.insert(note, at: 0)
+                importedNotes += 1
+            }
+        }
+
+        customFolders.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        saveCustomFolders()
+        save()
+        graphRevision += 1
+
+        var parts: [String] = []
+        if importedNotes > 0 { parts.append("\(importedNotes) notes") }
+        if updatedNotes > 0 { parts.append("\(updatedNotes) updated") }
+        if !importedFolders.isEmpty { parts.append("\(importedFolders.count) folders") }
+        if importedImagesCount > 0 { parts.append("\(importedImagesCount) images") }
+        showToast("Imported " + (parts.isEmpty ? "vault" : parts.joined(separator: ", ")))
+    }
+
+    private func stripNotionUUIDSuffix(_ name: String) -> String {
+        // Notion exports append a space + 32 lowercase hex chars, e.g. "API Guide 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d"
+        let pattern = #"\s+[0-9a-fA-F]{32}$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return name }
+        let range = NSRange(name.startIndex..., in: name)
+        return regex.stringByReplacingMatches(in: name, range: range, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func parseMarkdownFrontmatter(_ raw: String) -> (title: String?, tags: [String], category: DocCategory?, body: String) {
+        let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        guard normalized.hasPrefix("---\n") else {
+            return (nil, [], nil, normalized)
+        }
+        let lines = normalized.components(separatedBy: "\n")
+        var endIndex: Int? = nil
+        for i in 1..<lines.count {
+            if lines[i].trimmingCharacters(in: .whitespaces) == "---" {
+                endIndex = i
+                break
+            }
+        }
+        guard let closeIdx = endIndex else {
+            return (nil, [], nil, normalized)
+        }
+
+        let fmLines = Array(lines[1..<closeIdx])
+        let body = lines[(closeIdx + 1)...].joined(separator: "\n")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
+
+        var title: String? = nil
+        var tags: [String] = []
+        var category: DocCategory? = nil
+        var inTagsList = false
+
+        for line in fmLines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if inTagsList {
+                if trimmed.hasPrefix("- ") {
+                    let t = trimmed.dropFirst(2)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: " \"'#"))
+                        .lowercased()
+                    if !t.isEmpty { tags.append(t) }
+                    continue
+                } else if !trimmed.isEmpty {
+                    inTagsList = false
+                }
+            }
+            if trimmed.lowercased().hasPrefix("title:") {
+                let v = trimmed.dropFirst(6).trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+                if !v.isEmpty { title = v }
+            } else if trimmed.lowercased().hasPrefix("category:") {
+                let v = trimmed.dropFirst(9).trimmingCharacters(in: CharacterSet(charactersIn: " \"'")).lowercased()
+                category = DocCategory.allCases.first { $0.rawValue.lowercased() == v }
+            } else if trimmed.lowercased().hasPrefix("tags:") {
+                let rest = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if rest.isEmpty {
+                    inTagsList = true
+                } else {
+                    let cleaned = rest.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+                    let parts = cleaned.split(separator: ",").map {
+                        $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'#")).lowercased()
+                    }.filter { !$0.isEmpty }
+                    tags.append(contentsOf: parts)
+                }
+            }
+        }
+        return (title, tags, category, body)
+    }
+
+    private func extractInlineHashtags(from markdown: String) -> [String] {
+        var result: [String] = []
+        var inCodeFence = false
+        guard let regex = try? NSRegularExpression(pattern: #"(?:^|\s)#([a-zA-Z][a-zA-Z0-9_\-/]{1,28})"#) else {
+            return []
+        }
+        for line in markdown.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                inCodeFence.toggle()
+                continue
+            }
+            if inCodeFence || trimmed.hasPrefix("#") { continue }
+            let ns = line as NSString
+            let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
+            for m in matches where m.numberOfRanges > 1 {
+                let tag = ns.substring(with: m.range(at: 1)).lowercased()
+                if !result.contains(tag) { result.append(tag) }
+            }
+        }
+        return result
+    }
+
+    private func rewriteImportedMarkdown(
+        _ markdown: String,
+        mdFileURL: URL,
+        vaultRoot: URL,
+        imageByRelativePath: [String: URL],
+        imageByBasename: [String: URL],
+        copiedImages: inout [URL: String]
+    ) -> String {
+        var text = markdown
+
+        func copyImageIfFound(refPath: String) -> String? {
+            let decoded = refPath.removingPercentEncoding ?? refPath
+            let clean = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.hasPrefix("http://") || clean.hasPrefix("https://") || clean.hasPrefix("attachment://") {
+                return nil
+            }
+            let relativeCandidate = mdFileURL.deletingLastPathComponent().appendingPathComponent(clean).standardizedFileURL
+            var foundURL: URL? = nil
+            if fileManager.fileExists(atPath: relativeCandidate.path) {
+                foundURL = relativeCandidate
+            } else if let byRel = imageByRelativePath[clean.lowercased()] {
+                foundURL = byRel
+            } else {
+                let base = URL(fileURLWithPath: clean).lastPathComponent.lowercased()
+                foundURL = imageByBasename[base]
+            }
+            guard let srcURL = foundURL else { return nil }
+            if let existingName = copiedImages[srcURL] {
+                return existingName
+            }
+            let ext = srcURL.pathExtension.isEmpty ? "png" : srcURL.pathExtension.lowercased()
+            let baseName = srcURL.deletingPathExtension().lastPathComponent
+                .replacingOccurrences(of: " ", with: "-")
+            let uniqueName = "\(baseName)-\(UUID().uuidString.prefix(6)).\(ext)"
+            let destURL = attachmentsDir.appendingPathComponent(uniqueName)
+            do {
+                try fileManager.copyItem(at: srcURL, to: destURL)
+                copiedImages[srcURL] = uniqueName
+                return uniqueName
+            } catch {
+                return nil
+            }
+        }
+
+        // 1. Obsidian image embeds: ![[image.png]] or ![[folder/image.png|400]]
+        if let embedRegex = try? NSRegularExpression(pattern: #"!\[\[([^\]]+)\]\]"#) {
+            let ns = text as NSString
+            let matches = embedRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed()
+            for m in matches where m.numberOfRanges > 1 {
+                let inner = ns.substring(with: m.range(at: 1))
+                let target = inner.components(separatedBy: "|").first ?? inner
+                if let attached = copyImageIfFound(refPath: target) {
+                    let alt = URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
+                    if let r = Range(m.range, in: text) {
+                        text.replaceSubrange(r, with: "![\(alt)](attachment://\(attached))")
+                    }
+                }
+            }
+        }
+
+        // 2. Standard Markdown images: ![alt](path/to/img.png)
+        if let imgRegex = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\(([^)]+)\)"#) {
+            let ns = text as NSString
+            let matches = imgRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed()
+            for m in matches where m.numberOfRanges > 2 {
+                let alt = ns.substring(with: m.range(at: 1))
+                let target = ns.substring(with: m.range(at: 2))
+                if let attached = copyImageIfFound(refPath: target) {
+                    if let r = Range(m.range, in: text) {
+                        text.replaceSubrange(r, with: "![\(alt)](attachment://\(attached))")
+                    }
+                }
+            }
+        }
+
+        // 3. Notion / relative Markdown note links: [Title](Some%20Note%20<hex>.md) -> [[Title]]
+        if let mdLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]]+)\]\(([^)]+\.md)\)"#) {
+            let ns = text as NSString
+            let matches = mdLinkRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed()
+            for m in matches where m.numberOfRanges > 2 {
+                let label = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let target = ns.substring(with: m.range(at: 2))
+                if !target.hasPrefix("http://") && !target.hasPrefix("https://") {
+                    let decodedTarget = (target.removingPercentEncoding ?? target)
+                    let stem = stripNotionUUIDSuffix(URL(fileURLWithPath: decodedTarget).deletingPathExtension().lastPathComponent)
+                    let wikiTitle = stem.isEmpty ? label : stem
+                    if let r = Range(m.range, in: text) {
+                        text.replaceSubrange(r, with: "[[\(wikiTitle)]]")
+                    }
+                }
+            }
+        }
+
+        return text
     }
 
     // MARK: - Reset Workspace (Start Fresh)

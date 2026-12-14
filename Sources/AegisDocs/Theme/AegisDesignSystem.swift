@@ -78,18 +78,52 @@ enum AegisDS {
     static let cardRadius: CGFloat = 15
     static let cardPadding: CGFloat = 18
 
-    // Unified Layout Padding
-    static let pageHorizontal: CGFloat = 32
-    static let pageVertical: CGFloat = 26
-    static let topBarHeight: CGFloat = 56
-    static let topBarHorizontal: CGFloat = 28
-    static let sectionSpacing: CGFloat = 22
+    // Unified Layout Padding & Reading Widths
+    static let pageHorizontal: CGFloat = 36
+    static let pageVertical: CGFloat = 28
+    static let topBarHeight: CGFloat = 60
+    static let topBarHorizontal: CGFloat = 32
+    static let sectionSpacing: CGFloat = 24
     static let gridSpacing: CGFloat = 16
+    static let contentMaxWidth: CGFloat = 1120
+    static let readingMaxWidth: CGFloat = 740
 
-    // Surfaces (soft Noura-style hairline borders & airy cards)
-    static var cardFill: Color { Color.primary.opacity(0.032) }
-    static var cardBorder: Color { Color.primary.opacity(0.068) }
-    static var subtleFill: Color { Color.primary.opacity(0.052) }
+    // Surfaces (soft Noura/Linear hairline borders & airy cards)
+    static var cardFill: Color { Color.primary.opacity(0.028) }
+    static var cardHoverFill: Color { Color.primary.opacity(0.052) }
+    static var cardBorder: Color { Color.primary.opacity(0.075) }
+    static var cardHoverBorder: Color { Color.primary.opacity(0.15) }
+    static var subtleFill: Color { Color.primary.opacity(0.055) }
+}
+
+/// Smooth hover elevation & hairline border highlight for clickable cards & rows.
+struct AegisHoverCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = AegisDS.cardRadius
+    @State private var isHovered: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .fill(isHovered ? AegisDS.cardHoverFill : AegisDS.cardFill)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .stroke(isHovered ? AegisDS.cardHoverBorder : AegisDS.cardBorder, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(isHovered ? 0.07 : 0.0), radius: 10, y: 4)
+            .animation(.easeOut(duration: 0.14), value: isHovered)
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+}
+
+extension View {
+    func aegisHoverCard(cornerRadius: CGFloat = AegisDS.cardRadius) -> some View {
+        modifier(AegisHoverCardModifier(cornerRadius: cornerRadius))
+    }
 }
 
 /// Unified modern 34pt Noura/Linear TextField style (replaces legacy 22pt macOS .roundedBorder everywhere).
