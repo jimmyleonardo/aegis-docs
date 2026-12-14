@@ -47,6 +47,9 @@ struct MainWorkspaceView: View {
     @State private var isShowingLiveSyncCenter: Bool = false
     @State private var isShowingSettingsPopup: Bool = false
     @State private var isConfirmingWorkspaceReset: Bool = false
+    @State private var isAILibrarianVisible: Bool = false
+    @State private var aiLibrarian = AILibrarianService()
+    @State private var autoPilotOrbs = AutoPilotOrbsService()
     @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
     @AppStorage("AegisDocs.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
 
@@ -88,6 +91,18 @@ struct MainWorkspaceView: View {
                 ObsidianInspectorView()
                     .frame(minWidth: 260, idealWidth: 290, maxWidth: 340)
             }
+
+            if isAILibrarianVisible && WorkspaceModulesManager.shared.enableAILibrarian {
+                AILibrarianChatView(librarian: aiLibrarian) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isAILibrarianVisible = false
+                    }
+                }
+                .frame(minWidth: 290, idealWidth: 330, maxWidth: 400)
+            }
+        }
+        .onAppear {
+            autoPilotOrbs.startScheduler(store: store)
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -178,6 +193,23 @@ struct MainWorkspaceView: View {
                         }
                         .help("Show Backlinks, Outline, Local Graph & AI Updates (⌘⌥\\)")
                     }
+
+                    if WorkspaceModulesManager.shared.enableAILibrarian {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                isAILibrarianVisible.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("AI")
+                                    .font(.system(size: 12.5, weight: .medium))
+                            }
+                            .foregroundStyle(isAILibrarianVisible ? accentViolet : .primary)
+                        }
+                        .help("Toggle Built-in AI Librarian (Ollama / BYOK)")
+                    }
                 }
             }
         }
@@ -209,6 +241,8 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $isShowingLiveSyncCenter) { LiveSyncCenterSheet() }
         .sheet(isPresented: $isShowingSettingsPopup) {
             SettingsSheet(
+                librarian: aiLibrarian,
+                orbs: autoPilotOrbs,
                 onOpenLivingLibrary: { isShowingLivingLibraryHub = true },
                 onOpenLiveSyncCenter: { isShowingLiveSyncCenter = true },
                 onOpenDiagramStudio: { isShowingDiagramStudio = true },
@@ -389,9 +423,18 @@ struct MainWorkspaceView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
 
-            // 4 Clear Spaces (Only 4 top-level destinations!)
+            // Primary Spaces (Noura-style Modular Toggles — hide what you don't need!)
             VStack(spacing: 3) {
-                ForEach(WorkspaceSpace.allCases) { space in
+                let mods = WorkspaceModulesManager.shared
+                let visibleSpaces = WorkspaceSpace.allCases.filter { sp in
+                    switch sp {
+                    case .library: return true
+                    case .graph: return mods.showGraph
+                    case .blueprints: return mods.showBlueprints
+                    case .canvas: return mods.showCanvas
+                    }
+                }
+                ForEach(visibleSpaces) { space in
                     let isSelected = (selectedSpace == space)
                     Button {
                         withAnimation(.easeInOut(duration: 0.14)) {

@@ -72,24 +72,56 @@ enum AegisDS {
     @MainActor static var accent: Color { AegisThemeManager.shared.accentColor }
     @MainActor static var accentDark: Color { AegisThemeManager.shared.accentColor.opacity(0.84) }
 
-    // Unified Geometry
+    // Unified Geometry (Noura-inspired soft, airy, calm proportions)
     static let buttonHeight: CGFloat = 34
-    static let controlRadius: CGFloat = 9
-    static let cardRadius: CGFloat = 12
-    static let cardPadding: CGFloat = 16
+    static let controlRadius: CGFloat = 10
+    static let cardRadius: CGFloat = 15
+    static let cardPadding: CGFloat = 18
 
     // Unified Layout Padding
-    static let pageHorizontal: CGFloat = 28
-    static let pageVertical: CGFloat = 24
+    static let pageHorizontal: CGFloat = 32
+    static let pageVertical: CGFloat = 26
     static let topBarHeight: CGFloat = 56
     static let topBarHorizontal: CGFloat = 28
-    static let sectionSpacing: CGFloat = 20
-    static let gridSpacing: CGFloat = 14
+    static let sectionSpacing: CGFloat = 22
+    static let gridSpacing: CGFloat = 16
 
-    // Surfaces
-    static var cardFill: Color { Color.primary.opacity(0.04) }
-    static var cardBorder: Color { Color.primary.opacity(0.08) }
-    static var subtleFill: Color { Color.primary.opacity(0.06) }
+    // Surfaces (soft Noura-style hairline borders & airy cards)
+    static var cardFill: Color { Color.primary.opacity(0.032) }
+    static var cardBorder: Color { Color.primary.opacity(0.068) }
+    static var subtleFill: Color { Color.primary.opacity(0.052) }
+}
+
+/// Noura-style Modular Workspace Toggles: turn spaces & plugins ON/OFF cleanly without deleting any data.
+@Observable
+@MainActor
+final class WorkspaceModulesManager {
+    static let shared = WorkspaceModulesManager()
+
+    var showGraph: Bool {
+        didSet { UserDefaults.standard.set(showGraph, forKey: "AegisDocs.mod.graph") }
+    }
+    var showBlueprints: Bool {
+        didSet { UserDefaults.standard.set(showBlueprints, forKey: "AegisDocs.mod.blueprints") }
+    }
+    var showCanvas: Bool {
+        didSet { UserDefaults.standard.set(showCanvas, forKey: "AegisDocs.mod.canvas") }
+    }
+    var enableAILibrarian: Bool {
+        didSet { UserDefaults.standard.set(enableAILibrarian, forKey: "AegisDocs.mod.ai") }
+    }
+    var enableVoiceDictation: Bool {
+        didSet { UserDefaults.standard.set(enableVoiceDictation, forKey: "AegisDocs.mod.voice") }
+    }
+
+    private init() {
+        let ud = UserDefaults.standard
+        showGraph = ud.object(forKey: "AegisDocs.mod.graph") as? Bool ?? true
+        showBlueprints = ud.object(forKey: "AegisDocs.mod.blueprints") as? Bool ?? true
+        showCanvas = ud.object(forKey: "AegisDocs.mod.canvas") as? Bool ?? true
+        enableAILibrarian = ud.object(forKey: "AegisDocs.mod.ai") as? Bool ?? true
+        enableVoiceDictation = ud.object(forKey: "AegisDocs.mod.voice") as? Bool ?? true
+    }
 }
 
 // MARK: - Unified Page Header (Exact 56pt Top Bar Across Library, Graph, Blueprints, Canvas)

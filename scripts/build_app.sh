@@ -69,6 +69,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>AegisDocs uses the microphone for local on-device voice dictation into your Markdown notes.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>AegisDocs uses on-device speech recognition to transcribe your voice directly into Markdown notes.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

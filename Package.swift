@@ -18,7 +18,10 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("WebKit"),
                 .linkedFramework("AppKit"),
-                .linkedFramework("JavaScriptCore")
+                .linkedFramework("JavaScriptCore"),
+                .linkedFramework("Speech"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("Security")
             ]
         ),
         .executableTarget(

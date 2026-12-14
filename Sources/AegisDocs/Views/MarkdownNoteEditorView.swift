@@ -39,11 +39,38 @@ struct MarkdownNoteEditorView: View {
     @State private var draftSourceFile: String? = nil
     @State private var draftGitCommit: String? = nil
     @State private var gitFreshness: GitFreshnessStatus = .unpinned
+    @State private var dictation = VoiceDictationService()
     @FocusState private var isTitleFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             topToolbar
+            if dictation.isRecording || dictation.errorMessage != nil {
+                HStack(spacing: 8) {
+                    if dictation.isRecording {
+                        Circle().fill(Color.red).frame(width: 8, height: 8)
+                        Text(dictation.liveTranscript.isEmpty ? "Listening on-device... speak your note" : dictation.liveTranscript)
+                            .font(.caption)
+                            .lineLimit(2)
+                        Spacer()
+                        Button("Insert & Stop") {
+                            dictation.stopRecording { chunk in
+                                appendSnippet((draftMarkdown.isEmpty ? "" : "\n\n") + chunk)
+                            }
+                        }
+                        .buttonStyle(AegisPrimaryButtonStyle(tint: .red))
+                    } else if let err = dictation.errorMessage {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Text(err).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Dismiss") { dictation.errorMessage = nil }
+                            .buttonStyle(AegisSecondaryButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(Color.red.opacity(dictation.isRecording ? 0.08 : 0.04))
+            }
             Divider()
 
             // Main Obsidian/Notion Page Area
@@ -189,6 +216,18 @@ struct MarkdownNoteEditorView: View {
                 .background(RoundedRectangle(cornerRadius: AegisDS.controlRadius).fill(AegisDS.subtleFill))
                 .overlay(RoundedRectangle(cornerRadius: AegisDS.controlRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
                 .help("Insert or Paste Image (auto-synced with iCloud)")
+
+                if WorkspaceModulesManager.shared.enableVoiceDictation {
+                    Button {
+                        dictation.toggleRecording { chunk in
+                            appendSnippet((draftMarkdown.isEmpty ? "" : "\n\n") + chunk)
+                        }
+                    } label: {
+                        Image(systemName: dictation.isRecording ? "stop.circle.fill" : "mic")
+                    }
+                    .buttonStyle(AegisIconButtonStyle(tint: dictation.isRecording ? .red : .primary))
+                    .help(dictation.isRecording ? "Stop & Insert Dictation" : "On-Device Voice Dictation")
+                }
             }
 
             Spacer()

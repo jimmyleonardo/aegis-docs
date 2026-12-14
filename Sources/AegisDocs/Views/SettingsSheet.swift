@@ -3,6 +3,9 @@ import SwiftUI
 
 enum AegisSettingsSection: String, CaseIterable, Identifiable {
     case appearance = "Appearance"
+    case modules = "Modules"
+    case aiLibrarian = "AI Librarian"
+    case orbs = "Auto-Pilot Orbs"
     case sync = "Cloud & Sync"
     case updates = "Updates"
     case tools = "Tools & Hub"
@@ -13,6 +16,9 @@ enum AegisSettingsSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .appearance: return "paintbrush"
+        case .modules: return "puzzlepiece.extension"
+        case .aiLibrarian: return "sparkles"
+        case .orbs: return "clock.arrow.2.circlepath"
         case .sync: return "arrow.triangle.2.circlepath.icloud"
         case .updates: return "arrow.down.circle"
         case .tools: return "square.grid.2x2"
@@ -29,7 +35,10 @@ struct SettingsSheet: View {
     @State private var selectedSection: AegisSettingsSection = .appearance
     @State private var customColor: Color = AegisThemeManager.shared.accentColor
     @State private var isConfirmingReset: Bool = false
+    @State private var apiKeyDraft: String = ""
 
+    @Bindable var librarian: AILibrarianService
+    @Bindable var orbs: AutoPilotOrbsService
     let onOpenLivingLibrary: () -> Void
     let onOpenLiveSyncCenter: () -> Void
     let onOpenDiagramStudio: () -> Void
@@ -118,6 +127,12 @@ struct SettingsSheet: View {
                         switch selectedSection {
                         case .appearance:
                             appearanceSection
+                        case .modules:
+                            modulesSection
+                        case .aiLibrarian:
+                            aiLibrarianSection
+                        case .orbs:
+                            orbsSection
                         case .sync:
                             syncSection
                         case .updates:
@@ -214,6 +229,168 @@ struct SettingsSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.top, 4)
+            }
+        }
+    }
+
+    // MARK: - 1b. Modular Workspace Toggles (Noura-style)
+
+    private var modulesSection: some View {
+        @Bindable var mods = WorkspaceModulesManager.shared
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("Modular Workspace Plugins")
+                .font(.headline)
+            Text("Turn spaces and tools ON or OFF anytime for a calmer, Noura-style workspace. Turning a module off never deletes your files.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            moduleToggleCard(icon: "point.3.connected.trianglepath.dotted", title: "Knowledge Graph (4-Mode)", subtitle: "Cards, Atlas, Orbital & Layered graph views", isOn: $mods.showGraph)
+            moduleToggleCard(icon: "compass.drawing", title: "Project Blueprints", subtitle: "Build checklists & One-Page Explainer pages", isOn: $mods.showBlueprints)
+            moduleToggleCard(icon: "rectangle.3.group", title: "Architecture Canvas", subtitle: "2D spatial boards & Story Walkthroughs", isOn: $mods.showCanvas)
+            moduleToggleCard(icon: "sparkles", title: "Built-in AI Librarian", subtitle: "Right-side AI co-pilot (Ollama / BYOK)", isOn: $mods.enableAILibrarian)
+            moduleToggleCard(icon: "mic", title: "On-Device Voice Dictation", subtitle: "Local macOS speech-to-Markdown mic button in editor", isOn: $mods.enableVoiceDictation)
+        }
+    }
+
+    private func moduleToggleCard(icon: String, title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(accent)
+                .frame(width: 34, height: 34)
+                .background(accent.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.semibold))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(accent)
+        }
+        .padding(14)
+        .background(AegisDS.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
+    }
+
+    // MARK: - 1c. Built-in AI Librarian (Ollama / BYOK + macOS Keychain)
+
+    private var aiLibrarianSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Built-in AI Librarian (BYOK & Local Ollama)")
+                .font(.headline)
+            Text("Chat with your entire Library right inside AegisDocs. API keys are encrypted in macOS Keychain — never stored in JSON.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Provider")
+                    .font(.callout.weight(.semibold))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(AIProviderKind.allCases) { p in
+                            AegisFilterPillButton(title: p.rawValue, isSelected: librarian.provider == p) {
+                                librarian.provider = p
+                                apiKeyDraft = AegisKeychain.load(for: p)
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Model Name")
+                    .font(.callout.weight(.semibold))
+                TextField("e.g. llama3.2, gpt-4o-mini, claude-3-5-sonnet-latest", text: $librarian.modelName)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            if librarian.provider == .ollama {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Ollama Server URL")
+                        .font(.callout.weight(.semibold))
+                    TextField("http://localhost:11434", text: $librarian.ollamaHost)
+                        .textFieldStyle(.roundedBorder)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(librarian.provider.rawValue) API Key (Saved in macOS Keychain)")
+                        .font(.callout.weight(.semibold))
+                    HStack(spacing: 8) {
+                        SecureField("sk-...", text: $apiKeyDraft)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Save Key") {
+                            AegisKeychain.save(key: apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines), for: librarian.provider)
+                            store.showToast("Saved \(librarian.provider.rawValue) key to macOS Keychain")
+                        }
+                        .buttonStyle(AegisPrimaryButtonStyle())
+                    }
+                }
+            }
+        }
+        .onAppear {
+            apiKeyDraft = AegisKeychain.load(for: librarian.provider)
+        }
+    }
+
+    // MARK: - 1d. Auto-Pilot Orbs (Scheduled Autonomous Maintenance)
+
+    private var orbsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Auto-Pilot Orbs")
+                .font(.headline)
+            Text("Autonomous background routines that keep your Living Library linked, synced, and summarized on a schedule.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ForEach(orbs.orbs) { orb in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        Image(systemName: orb.kind.icon)
+                            .font(.title3)
+                            .foregroundStyle(accent)
+                            .frame(width: 34, height: 34)
+                            .background(accent.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(orb.kind.rawValue).font(.callout.weight(.semibold))
+                            Text(orb.kind.description).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { orb.isEnabled },
+                            set: { _ in orbs.toggleOrb(orb.kind) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .tint(accent)
+                    }
+
+                    HStack {
+                        if let last = orb.lastRunAt {
+                            Text("Last run \(last.formatted(.relative(presentation: .named))) • \(orb.lastSummary)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Runs every \(orb.intervalHours)h when enabled")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                        Button("Run Now") {
+                            Task { await orbs.runOrb(orb.kind, store: store) }
+                        }
+                        .buttonStyle(AegisSecondaryButtonStyle())
+                        .disabled(orbs.isRunningAny)
+                    }
+                }
+                .padding(14)
+                .background(AegisDS.cardFill)
+                .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
+                .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
             }
         }
     }
