@@ -159,6 +159,42 @@ struct ObsidianInspectorView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.22), lineWidth: 1))
 
+            // Unlinked Mentions (Obsidian-style auto-discovery with 1-click Link)
+            if let currentDoc = store.items.first(where: { KnowledgeNodeID.doc($0.id) == node.id }) {
+                let unlinked = LivingLibraryEngine.findUnlinkedMentions(for: currentDoc, in: snapshot)
+                if !unlinked.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Unlinked Mentions (\(unlinked.count))", systemImage: "link.badge.plus")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(AegisDS.accent)
+
+                        ForEach(unlinked.prefix(6)) { mention in
+                            HStack(spacing: 6) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(mention.targetTitle)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                    Text(mention.contextSnippet)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Button("Link") {
+                                    store.linkUnlinkedMention(mention)
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            .padding(7)
+                            .background(AegisDS.accent.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+            }
+
             // Outgoing Links
             sectionHeader("Outgoing Links", count: outgoing.count) {
                 Button {

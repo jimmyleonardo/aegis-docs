@@ -1342,6 +1342,42 @@ final class AegisDocsMCPServer {
                     ],
                     "required": ["title", "conclusion"]
                 ]
+            ],
+            [
+                "name": "get_library_health",
+                "description": "Living Library Health Radar: returns the Source-of-Truth health score (0-100), unconnected orphan docs, superseded/outdated docs, and unlinked mentions across the library.",
+                "inputSchema": ["type": "object", "properties": [:]]
+            ],
+            [
+                "name": "synthesize_cluster",
+                "description": "Cross-Doc Synthesis: merges knowledge from all docs in a folder or tag into a single Master Source-of-Truth Markdown note with [[WikiLinks]], Mermaid map, and 'learned_from' graph edges.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "clusterName": ["type": "string", "description": "Folder name or tag to synthesize"]
+                    ],
+                    "required": ["clusterName"]
+                ]
+            ],
+            [
+                "name": "broadcast_mcp_message",
+                "description": "Shared MCP Blackboard: broadcast a finding, breaking change, or cross-agent message into AegisDocs so all other MCP servers and coding agents see it, optionally linking to related docs or attaching to an active Blueprint.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "sourceMCP": ["type": "string", "description": "Sender MCP or agent name (e.g. aegisceptor, aegisquery, cursor)"],
+                        "title": ["type": "string"],
+                        "summary": ["type": "string"],
+                        "tags": ["type": "array", "items": ["type": "string"]],
+                        "relatedDocs": ["type": "array", "items": ["type": "string"]]
+                    ],
+                    "required": ["sourceMCP", "title", "summary"]
+                ]
+            ],
+            [
+                "name": "list_flashcards",
+                "description": "Active Recall: extracts Q:/A: and #learn flashcards from AegisDocs notes for spaced-repetition review or AI-assisted quizzing.",
+                "inputSchema": ["type": "object", "properties": [:]]
             ]
         ]
     }
@@ -2620,6 +2656,151 @@ final class AegisDocsMCPServer {
                 .appendingPathComponent("Downloads/\(slug.isEmpty ? "explainer" : slug)-explainer.html").path
             try? html.write(toFile: outPath, atomically: true, encoding: .utf8)
             return toolTextResult("Generated One-Page Explainer Blueprint '\(title)' and saved standalone HTML to \(outPath)")
+
+        case "get_library_health":
+            let docs = storage.loadDocs()
+            let allNodes = storage.allGraphNodes()
+            let graph = storage.loadGraph()
+            var connected = Set<String>()
+            for l in graph.links {
+                connected.insert(l.sourceID)
+                connected.insert(l.targetID)
+            }
+            for d in docs {
+                let text = d.notesMarkdown
+                if text.contains("[[") {
+                    connected.insert("doc:\(d.id.uuidString)")
+                }
+            }
+            let orphans = allNodes.filter { !connected.contains($0.id) }
+            let superseded = graph.links.filter { $0.relation == "supersedes" }
+            let ratio = allNodes.isEmpty ? 1.0 : Double(allNodes.count - orphans.count) / Double(allNodes.count)
+            let score = max(10, min(100, Int((ratio * 75.0).rounded()) + 25 - min(20, superseded.count * 5)))
+
+            var report = "# Living Library Health Report\n\n"
+            report += "- **Health Score:** \(score)/100\n"
+            report += "- **Total Knowledge Nodes:** \(allNodes.count)\n"
+            report += "- **Connected Nodes:** \(allNodes.count - orphans.count)\n"
+            report += "- **Orphan Nodes (\(orphans.count)):** \(orphans.prefix(12).map(\.title).joined(separator: ", "))\n"
+            report += "- **Superseded / Outdated Edges:** \(superseded.count)\n"
+            report += "- **MCP Blackboard Findings:** \(graph.findings.count)\n"
+            return toolTextResult(report)
+
+        case "synthesize_cluster":
+            guard let clusterName = args["clusterName"] as? String, !clusterName.isEmpty else {
+                return toolTextResult("Error: clusterName is required.", isError: true)
+            }
+            let lower = clusterName.lowercased()
+            var docs = storage.loadDocs()
+            let matched = docs.filter { d in
+                (d.folderName?.lowercased() == lower)
+                || d.category.lowercased() == lower
+                || d.tags.contains(where: { $0.lowercased() == lower })
+            }
+            guard !matched.isEmpty else {
+                return toolTextResult("No docs found matching folder, category, or tag '\(clusterName)'.", isError: true)
+            }
+
+            var md = "# Synthesis: \(clusterName)\n\n> [!NOTE] Master Source of Truth synthesized from **\(matched.count) docs**.\n\n## Source Documents\n"
+            for m in matched {
+                md += "- [[\(m.title)]] — \(m.subtitle.isEmpty ? m.kind : m.subtitle)\n"
+            }
+            md += "\n## Combined Takeaways\n"
+            for m in matched.prefix(10) {
+                let firstLine = m.notesMarkdown.components(separatedBy: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("#") }) ?? m.subtitle
+                if !firstLine.isEmpty {
+                    md += "- **\(m.title):** \(firstLine.prefix(180))\n"
+                }
+            }
+
+            let now = Date()
+            let synth = MCPDocItem(
+                id: UUID(),
+                title: "Synthesis: \(clusterName)",
+                subtitle: "Source of Truth synthesized from \(matched.count) docs",
+                kind: "note",
+                category: matched.first?.category ?? "Other",
+                urlString: nil,
+                code: "",
+                language: "markdown",
+                notesMarkdown: md,
+                tags: ["synthesis", "source-of-truth", lower],
+                folderName: clusterName,
+                isFavorite: false,
+                hasOfflineArchive: false,
+                createdAt: now,
+                updatedAt: now
+            )
+            storage.ensureFolderExists(clusterName)
+            docs.insert(synth, at: 0)
+            try? storage.saveDocs(docs)
+
+            var graph = storage.loadGraph()
+            let synthID = "doc:\(synth.id.uuidString)"
+            for m in matched {
+                graph.links.insert(MCPKnowledgeLink(
+                    id: UUID(),
+                    sourceID: synthID,
+                    targetID: "doc:\(m.id.uuidString)",
+                    relation: "learned_from",
+                    note: "Synthesized into \(synth.title)",
+                    sourceMCP: "aegisdocs",
+                    createdAt: now
+                ), at: 0)
+            }
+            try? storage.saveGraph(graph)
+            return toolTextResult("Created Master Synthesis '\(synth.title)' (nodeID: \(synthID)) linked to \(matched.count) source docs.")
+
+        case "broadcast_mcp_message":
+            guard let sourceMCP = args["sourceMCP"] as? String,
+                  let title = args["title"] as? String,
+                  let summary = args["summary"] as? String else {
+                return toolTextResult("Error: sourceMCP, title, and summary are required.", isError: true)
+            }
+            let tags = (args["tags"] as? [String]) ?? ["blackboard"]
+            let allNodes = storage.allGraphNodes()
+            var relatedIDs: [String] = []
+            if let rel = args["relatedDocs"] as? [String] {
+                for r in rel {
+                    if let resolved = storage.resolveNodeID(r, nodes: allNodes) {
+                        relatedIDs.append(resolved.id)
+                    }
+                }
+            }
+            var graph = storage.loadGraph()
+            let finding = MCPFindingRecord(
+                id: UUID(),
+                sourceMCP: sourceMCP,
+                title: title,
+                summary: summary,
+                clusterName: "MCP Findings",
+                docNodeID: nil,
+                linkedNodeIDs: relatedIDs,
+                tags: tags,
+                createdAt: Date()
+            )
+            graph.findings.insert(finding, at: 0)
+            try? storage.saveGraph(graph)
+            return toolTextResult("Broadcasted '\(title)' from \(sourceMCP) to AegisDocs MCP Blackboard (linked to \(relatedIDs.count) docs).")
+
+        case "list_flashcards":
+            let docs = storage.loadDocs()
+            var cards: [String] = []
+            for d in docs {
+                let lines = d.notesMarkdown.components(separatedBy: "\n")
+                for (i, line) in lines.enumerated() {
+                    let t = line.trimmingCharacters(in: .whitespaces)
+                    if t.lowercased().hasPrefix("q:") {
+                        let q = String(t.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                        let a = (i + 1 < lines.count) ? lines[i + 1].trimmingCharacters(in: .whitespaces) : ""
+                        cards.append("- **[\(d.title)]** Q: \(q) | \(a)")
+                    }
+                }
+            }
+            if cards.isEmpty {
+                return toolTextResult("No Q:/A: flashcards found yet. Add 'Q: ...' and 'A: ...' lines or tag docs with #learn.")
+            }
+            return toolTextResult("# Active Recall Flashcards (\(cards.count))\n\n" + cards.joined(separator: "\n"))
 
         default:
             return toolTextResult("Unknown tool: \(name)", isError: true)

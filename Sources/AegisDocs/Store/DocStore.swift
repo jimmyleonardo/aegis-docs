@@ -1969,6 +1969,123 @@ final class DocStore {
         }
     }
 
+    // MARK: - Living Library Operations (Unlinked Mentions, Synthesis, MCP Promote, Flashcards)
+
+    func linkUnlinkedMention(_ mention: UnlinkedMention) {
+        guard let idx = items.firstIndex(where: { $0.id == mention.sourceDocID }) else { return }
+        items[idx].notesMarkdown = LivingLibraryEngine.convertFirstMentionToWikiLink(
+            title: mention.targetTitle,
+            in: items[idx].notesMarkdown
+        )
+        items[idx].updatedAt = Date()
+        save()
+        graphRevision += 1
+        showToast("Linked [[\(mention.targetTitle)]] in \(items[idx].title)")
+    }
+
+    func synthesizeCluster(title: String, docs: [DocItem]) {
+        guard !docs.isEmpty else { return }
+        let synthDoc = LivingLibraryEngine.synthesizeDocs(clusterTitle: title, docs: docs)
+        createFolder(named: title)
+        items.insert(synthDoc, at: 0)
+        save()
+
+        let synthNodeID = KnowledgeNodeID.doc(synthDoc.id)
+        for src in docs {
+            addKnowledgeLink(
+                sourceID: synthNodeID,
+                targetID: KnowledgeNodeID.doc(src.id),
+                relation: .learnedFrom,
+                note: "Synthesized into Source of Truth: \(title)"
+            )
+        }
+        graphRevision += 1
+        openInTab(synthDoc)
+        showToast("Synthesized '\(synthDoc.title)' from \(docs.count) docs")
+    }
+
+    func promoteFindingToDoc(_ finding: MCPFindingRecord) {
+        var md = """
+        # \(finding.title)
+
+        > [!NOTE] Promoted from **MCP Blackboard** (`\(finding.sourceMCP)` • \(finding.createdAt.formatted(date: .abbreviated, time: .shortened))).
+
+        \(finding.summary)
+        """
+        if !finding.tags.isEmpty {
+            md += "\n\n" + finding.tags.map { "#\($0)" }.joined(separator: " ")
+        }
+        createFolder(named: "MCP Findings")
+        let doc = DocItem(
+            title: finding.title,
+            subtitle: "Promoted from \(finding.sourceMCP)",
+            kind: .note,
+            category: .other,
+            notesMarkdown: md,
+            tags: Array(Set(["mcp", finding.sourceMCP.lowercased()] + finding.tags)).sorted(),
+            folderName: "MCP Findings",
+            docStatus: .active
+        )
+        items.insert(doc, at: 0)
+        save()
+
+        let newNodeID = KnowledgeNodeID.doc(doc.id)
+        for targetID in finding.linkedNodeIDs {
+            addKnowledgeLink(
+                sourceID: newNodeID,
+                targetID: targetID,
+                relation: .references,
+                note: "Promoted from \(finding.sourceMCP)"
+            )
+        }
+        graphRevision += 1
+        openInTab(doc)
+        showToast("Promoted '\(finding.title)' to permanent doc")
+    }
+
+    func postManualMCPFinding(sourceMCP: String, title: String, summary: String, tags: [String]) {
+        let finding = MCPFindingRecord(
+            sourceMCP: sourceMCP.isEmpty ? "User" : sourceMCP,
+            title: title,
+            summary: summary,
+            clusterName: "MCP Findings",
+            docNodeID: nil,
+            linkedNodeIDs: [],
+            tags: tags
+        )
+        mcpFindings.insert(finding, at: 0)
+        saveKnowledgeGraph()
+        graphRevision += 1
+        showToast("Broadcasted '\(title)' to MCP Blackboard")
+    }
+
+    private var flashcardStateURL: URL {
+        appSupportDir.appendingPathComponent("flashcard_progress.json")
+    }
+
+    func loadFlashcardProgress() -> [String: FlashcardReviewState] {
+        guard let data = try? Data(contentsOf: flashcardStateURL),
+              let decoded = try? decoder.decode([String: FlashcardReviewState].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    func recordFlashcardReview(cardID: String, nextIntervalDays: Int) {
+        var progress = loadFlashcardProgress()
+        let prev = progress[cardID]?.reviewCount ?? 0
+        let nextDate = Calendar.current.date(byAdding: .day, value: max(1, nextIntervalDays), to: Date()) ?? Date()
+        progress[cardID] = FlashcardReviewState(
+            cardID: cardID,
+            intervalDays: nextIntervalDays,
+            nextReviewAt: nextDate,
+            reviewCount: prev + 1
+        )
+        if let data = try? encoder.encode(progress) {
+            try? data.write(to: flashcardStateURL, options: .atomic)
+        }
+    }
+
     // MARK: - Reset Workspace (Start Fresh)
 
     func resetWorkspaceToEmpty() {

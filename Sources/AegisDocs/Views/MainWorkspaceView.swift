@@ -43,6 +43,7 @@ struct MainWorkspaceView: View {
     @State private var isInspectorVisible: Bool = false
     @State private var isShowingOnboarding: Bool = false
     @State private var isShowingDiagramStudio: Bool = false
+    @State private var isShowingLivingLibraryHub: Bool = false
     @State private var isConfirmingWorkspaceReset: Bool = false
     @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
     @AppStorage("AegisDocs.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
@@ -202,6 +203,7 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $store.updater.isShowingUpdateSheet) { AppUpdateSheet() }
         .sheet(isPresented: $isShowingOnboarding) { OnboardingWizardSheet() }
         .sheet(isPresented: $isShowingDiagramStudio) { DiagramStudioSheet() }
+        .sheet(isPresented: $isShowingLivingLibraryHub) { LivingLibraryHubSheet() }
         .sheet(isPresented: $store.isPresentingNewItemSheet) {
             ItemEditorSheet(
                 existingItem: nil,
@@ -692,6 +694,11 @@ struct MainWorkspaceView: View {
                             store.openDashboardTab()
                         } label: {
                             Label("Learning Dashboard", systemImage: "square.grid.2x2")
+                        }
+                        Button {
+                            isShowingLivingLibraryHub = true
+                        } label: {
+                            Label("Living Library Hub (Health, Synthesis & Recall)...", systemImage: "brain.head.profile")
                         }
                         Button {
                             isShowingDiagramStudio = true
