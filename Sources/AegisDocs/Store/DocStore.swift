@@ -1372,6 +1372,236 @@ final class DocStore {
         }
     }
 
+    func updateCanvasConnection(_ conn: CanvasConnection) {
+        var b = canvasBoard
+        guard let idx = b.connections.firstIndex(where: { $0.id == conn.id }) else { return }
+        b.connections[idx] = conn
+        canvasBoard = b
+        saveCanvasBoard()
+    }
+
+    func deleteCanvasConnection(_ id: UUID) {
+        var b = canvasBoard
+        b.connections.removeAll { $0.id == id }
+        canvasBoard = b
+        saveCanvasBoard()
+    }
+
+    @discardableResult
+    func duplicateCanvasCard(_ card: CanvasCard) -> CanvasCard {
+        var copy = card
+        copy.id = UUID()
+        copy.x += 36
+        copy.y += 36
+        addCanvasCard(copy)
+        return copy
+    }
+
+    func importImageForCanvasCard() -> (filename: String, title: String)? {
+        let panel = NSOpenPanel()
+        panel.title = "Add Image Card to Canvas"
+        panel.allowedContentTypes = [.png, .jpeg, .gif, .webP, .heic, .tiff]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let srcURL = panel.url else { return nil }
+
+        let ext = srcURL.pathExtension.isEmpty ? "png" : srcURL.pathExtension.lowercased()
+        let baseName = srcURL.deletingPathExtension().lastPathComponent
+        let safeBase = baseName.replacingOccurrences(of: " ", with: "-")
+        let uniqueName = "canvas-\(safeBase)-\(UUID().uuidString.prefix(6)).\(ext)"
+        let destURL = attachmentsDir.appendingPathComponent(uniqueName)
+        do {
+            try fileManager.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+            try fileManager.copyItem(at: srcURL, to: destURL)
+            return (uniqueName, baseName)
+        } catch {
+            showToast("Failed to import image: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Smart Auto-Layout: arranges connected cards left-to-right in topological layers, and tidies unconnected cards neatly below.
+    func autoLayoutActiveCanvas() {
+        var b = canvasBoard
+        let regularCards = b.cards.filter { $0.kind != .group }
+        guard !regularCards.isEmpty else { return }
+
+        var inDegree: [UUID: Int] = Dictionary(uniqueKeysWithValues: regularCards.map { ($0.id, 0) })
+        var outgoing: [UUID: [UUID]] = [:]
+        var connectedIDs: Set<UUID> = []
+
+        for conn in b.connections {
+            guard inDegree[conn.fromCardID] != nil, inDegree[conn.toCardID] != nil else { continue }
+            outgoing[conn.fromCardID, default: []].append(conn.toCardID)
+            inDegree[conn.toCardID, default: 0] += 1
+            connectedIDs.insert(conn.fromCardID)
+            connectedIDs.insert(conn.toCardID)
+        }
+
+        // BFS topological layering for connected cards
+        var layerOf: [UUID: Int] = [:]
+        var queue = regularCards.filter { connectedIDs.contains($0.id) && (inDegree[$0.id] ?? 0) == 0 }.map(\.id)
+        if queue.isEmpty, let firstConn = regularCards.first(where: { connectedIDs.contains($0.id) }) {
+            queue = [firstConn.id]
+        }
+        for id in queue { layerOf[id] = 0 }
+
+        var cursor = 0
+        while cursor < queue.count {
+            let cur = queue[cursor]
+            cursor += 1
+            let curLayer = layerOf[cur] ?? 0
+            for nxt in outgoing[cur] ?? [] {
+                let nextLayer = min(curLayer + 1, 8)
+                if layerOf[nxt] == nil || nextLayer > (layerOf[nxt] ?? 0) {
+                    layerOf[nxt] = nextLayer
+                    if !queue.contains(nxt) { queue.append(nxt) }
+                }
+            }
+        }
+        for c in regularCards where connectedIDs.contains(c.id) && layerOf[c.id] == nil {
+            layerOf[c.id] = 0
+        }
+
+        let colStep: Double = 320
+        let rowStep: Double = 190
+        var maxYBottom: Double = 0
+
+        if !layerOf.isEmpty {
+            var cols: [Int: [CanvasCard]] = [:]
+            for c in regularCards where layerOf[c.id] != nil {
+                cols[layerOf[c.id]!, default: []].append(c)
+            }
+            let sortedColKeys = cols.keys.sorted()
+            let totalW = Double(max(0, sortedColKeys.count - 1)) * colStep
+            for (ci, key) in sortedColKeys.enumerated() {
+                let colCards = cols[key] ?? []
+                let totalH = Double(max(0, colCards.count - 1)) * rowStep
+                let x = Double(ci) * colStep - totalW / 2
+                for (ri, card) in colCards.enumerated() {
+                    let y = Double(ri) * rowStep - totalH / 2
+                    if let idx = b.cards.firstIndex(where: { $0.id == card.id }) {
+                        b.cards[idx].x = x
+                        b.cards[idx].y = y
+                    }
+                    maxYBottom = max(maxYBottom, y + card.height / 2)
+                }
+            }
+        }
+
+        // Unconnected cards neatly arranged in a clean grid below (or centered if no connections at all)
+        let freeCards = regularCards.filter { !connectedIDs.contains($0.id) }
+        if !freeCards.isEmpty {
+            let colsCount = min(4, max(1, Int(ceil(sqrt(Double(freeCards.count))))))
+            let rowsCount = Int(ceil(Double(freeCards.count) / Double(colsCount)))
+            let startY = connectedIDs.isEmpty
+                ? -Double(max(0, rowsCount - 1)) * rowStep / 2
+                : maxYBottom + 160
+            let totalW = Double(max(0, colsCount - 1)) * colStep
+            for (i, card) in freeCards.enumerated() {
+                let c = i % colsCount
+                let r = i / colsCount
+                let x = Double(c) * colStep - totalW / 2
+                let y = startY + Double(r) * rowStep
+                if let idx = b.cards.firstIndex(where: { $0.id == card.id }) {
+                    b.cards[idx].x = x
+                    b.cards[idx].y = y
+                }
+            }
+        }
+
+        canvasBoard = b
+        saveCanvasBoard()
+        showToast("Auto-arranged \(regularCards.count) cards")
+    }
+
+    /// Converts the active Canvas Board into a rich Architecture Markdown Note (with live Mermaid flowchart + structured sections).
+    func promoteActiveCanvasToMarkdownDoc() {
+        let board = canvasBoard
+        guard !board.cards.isEmpty else {
+            showToast("Canvas is empty")
+            return
+        }
+
+        let regularCards = board.cards.filter { $0.kind != .group }
+        let groups = board.cards.filter { $0.kind == .group }
+        var idAlias: [UUID: String] = [:]
+        for (i, card) in regularCards.enumerated() {
+            idAlias[card.id] = "N\(i + 1)"
+        }
+
+        func safeMermaidLabel(_ raw: String) -> String {
+            raw.replacingOccurrences(of: "\"", with: "'")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var md = "# \(board.title)\n\n"
+        md += "> [!NOTE] Generated from Spatial Canvas (\(regularCards.count) cards, \(board.connections.count) connections).\n\n"
+
+        // Live Mermaid Architecture Flowchart
+        md += "## Architecture Diagram\n\n```mermaid\nflowchart LR\n"
+        for card in regularCards {
+            let alias = idAlias[card.id] ?? "N"
+            let label = safeMermaidLabel(card.title)
+            if card.kind == .sticky {
+                md += "  \(alias)[\"\(label)\"]\n"
+            } else {
+                md += "  \(alias)[\"\(label)\"]\n"
+            }
+        }
+        for conn in board.connections {
+            guard let src = idAlias[conn.fromCardID], let dst = idAlias[conn.toCardID] else { continue }
+            let cleanLabel = safeMermaidLabel(conn.label)
+            if conn.isDashed {
+                if cleanLabel.isEmpty {
+                    md += "  \(src) -.-> \(dst)\n"
+                } else {
+                    md += "  \(src) -.\"\(cleanLabel)\".-> \(dst)\n"
+                }
+            } else {
+                if cleanLabel.isEmpty {
+                    md += "  \(src) --> \(dst)\n"
+                } else {
+                    md += "  \(src) -->|\"\(cleanLabel)\"| \(dst)\n"
+                }
+            }
+        }
+        md += "```\n\n"
+
+        if !groups.isEmpty {
+            md += "## Zones / Groups\n\n"
+            for g in groups {
+                md += "- **\(g.title)**\(g.bodyText.isEmpty ? "" : " — \(g.bodyText)")\n"
+            }
+            md += "\n"
+        }
+
+        md += "## Components & Notes\n\n"
+        for card in regularCards {
+            md += "### \(card.title)\n"
+            if let linkedID = card.linkedNodeID,
+               let node = buildGraphSnapshot(includeSharedTags: false).nodesByID[linkedID] {
+                md += "Linked Doc: [[\(node.title)]]\n\n"
+            }
+            if card.kind == .image, let img = card.imageAttachment {
+                md += "![\(card.title)](attachment://\(img))\n\n"
+            }
+            if !card.bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                md += "\(card.bodyText)\n\n"
+            }
+        }
+
+        md += "#architecture #canvas\n"
+
+        createInstantMarkdownNote(
+            title: "\(board.title) — Spec",
+            initialMarkdown: md,
+            tags: ["architecture", "canvas"]
+        )
+        showToast("Promoted \"\(board.title)\" to Markdown Doc")
+    }
+
     func clearCanvasBoard() {
         var b = canvasBoard
         b.cards.removeAll()

@@ -80,7 +80,14 @@ struct ProjectBlueprint: Identifiable, Codable, Hashable {
     }
 }
 
-// MARK: - Spatial Architecture Canvas (Obsidian Canvas Style)
+// MARK: - Spatial Architecture Canvas (Obsidian / FigJam / Heptabase Style)
+
+enum CanvasCardKind: String, Codable, CaseIterable, Hashable {
+    case note
+    case sticky
+    case group
+    case image
+}
 
 struct CanvasCard: Identifiable, Codable, Hashable {
     var id: UUID
@@ -92,6 +99,8 @@ struct CanvasCard: Identifiable, Codable, Hashable {
     var width: Double
     var height: Double
     var colorIndex: Int
+    var kind: CanvasCardKind
+    var imageAttachment: String?
 
     init(
         id: UUID = UUID(),
@@ -101,8 +110,10 @@ struct CanvasCard: Identifiable, Codable, Hashable {
         x: Double = 0,
         y: Double = 0,
         width: Double = 240,
-        height: Double = 128,
-        colorIndex: Int = 0
+        height: Double = 132,
+        colorIndex: Int = 0,
+        kind: CanvasCardKind = .note,
+        imageAttachment: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -113,6 +124,27 @@ struct CanvasCard: Identifiable, Codable, Hashable {
         self.width = width
         self.height = height
         self.colorIndex = colorIndex
+        self.kind = kind
+        self.imageAttachment = imageAttachment
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, bodyText, linkedNodeID, x, y, width, height, colorIndex, kind, imageAttachment
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        bodyText = try c.decodeIfPresent(String.self, forKey: .bodyText) ?? ""
+        linkedNodeID = try c.decodeIfPresent(String.self, forKey: .linkedNodeID)
+        x = try c.decodeIfPresent(Double.self, forKey: .x) ?? 0
+        y = try c.decodeIfPresent(Double.self, forKey: .y) ?? 0
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 240
+        height = try c.decodeIfPresent(Double.self, forKey: .height) ?? 132
+        colorIndex = try c.decodeIfPresent(Int.self, forKey: .colorIndex) ?? 0
+        kind = try c.decodeIfPresent(CanvasCardKind.self, forKey: .kind) ?? .note
+        imageAttachment = try c.decodeIfPresent(String.self, forKey: .imageAttachment)
     }
 }
 
@@ -121,12 +153,27 @@ struct CanvasConnection: Identifiable, Codable, Hashable {
     var fromCardID: UUID
     var toCardID: UUID
     var label: String
+    var isDashed: Bool
 
-    init(id: UUID = UUID(), fromCardID: UUID, toCardID: UUID, label: String = "") {
+    init(id: UUID = UUID(), fromCardID: UUID, toCardID: UUID, label: String = "", isDashed: Bool = false) {
         self.id = id
         self.fromCardID = fromCardID
         self.toCardID = toCardID
         self.label = label
+        self.isDashed = isDashed
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, fromCardID, toCardID, label, isDashed
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        fromCardID = try c.decode(UUID.self, forKey: .fromCardID)
+        toCardID = try c.decode(UUID.self, forKey: .toCardID)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        isDashed = try c.decodeIfPresent(Bool.self, forKey: .isDashed) ?? false
     }
 }
 

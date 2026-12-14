@@ -749,4 +749,178 @@ enum InteractiveExporterService {
         </html>
         """
     }
+
+    // MARK: - 5. Export Spatial Canvas to High-Res PNG Image
+
+    static func exportCanvasToPNG(board: SpatialCanvasBoard, isDark: Bool) -> Bool {
+        guard !board.cards.isEmpty else { return false }
+
+        let padding: CGFloat = 90
+        let minX = board.cards.map { CGFloat($0.x - $0.width / 2) }.min() ?? -300
+        let maxX = board.cards.map { CGFloat($0.x + $0.width / 2) }.max() ?? 300
+        let minY = board.cards.map { CGFloat($0.y - $0.height / 2) }.min() ?? -200
+        let maxY = board.cards.map { CGFloat($0.y + $0.height / 2) }.max() ?? 200
+
+        let contentW = max(800, (maxX - minX) + padding * 2)
+        let contentH = max(500, (maxY - minY) + padding * 2)
+        let scale: CGFloat = 2.0
+        let pixelW = Int(min(4096, contentW * scale))
+        let pixelH = Int(min(4096, contentH * scale))
+        let actualScale = min(CGFloat(pixelW) / contentW, CGFloat(pixelH) / contentH)
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return false }
+
+        NSGraphicsContext.saveGraphicsState()
+        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+            NSGraphicsContext.restoreGraphicsState()
+            return false
+        }
+        NSGraphicsContext.current = ctx
+        let cg = ctx.cgContext
+
+        // Flip coordinates so top-left is (0, 0)
+        cg.translateBy(x: 0, y: CGFloat(pixelH))
+        cg.scaleBy(x: actualScale, y: -actualScale)
+
+        // Background
+        let bg = isDark ? NSColor(red: 0.085, green: 0.09, blue: 0.115, alpha: 1) : NSColor(red: 0.97, green: 0.975, blue: 0.99, alpha: 1)
+        bg.setFill()
+        cg.fill(CGRect(x: 0, y: 0, width: contentW, height: contentH))
+
+        func toPt(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: CGFloat(x) - minX + padding, y: CGFloat(y) - minY + padding)
+        }
+
+        let palette: [NSColor] = [
+            NSColor(red: 0.54, green: 0.42, blue: 0.98, alpha: 1),
+            NSColor(red: 0.23, green: 0.51, blue: 0.96, alpha: 1),
+            NSColor(red: 0.06, green: 0.73, blue: 0.51, alpha: 1),
+            NSColor(red: 0.96, green: 0.62, blue: 0.04, alpha: 1),
+            NSColor(red: 0.93, green: 0.29, blue: 0.60, alpha: 1),
+            NSColor(red: 0.02, green: 0.71, blue: 0.83, alpha: 1)
+        ]
+
+        // 1. Groups first
+        for card in board.cards where card.kind == .group {
+            let c = toPt(card.x, card.y)
+            let rect = CGRect(x: c.x - card.width / 2, y: c.y - card.height / 2, width: card.width, height: card.height)
+            let accent = palette[card.colorIndex % palette.count]
+            let path = CGPath(roundedRect: rect, cornerWidth: 16, cornerHeight: 16, transform: nil)
+            cg.setFillColor(accent.withAlphaComponent(isDark ? 0.10 : 0.08).cgColor)
+            cg.addPath(path)
+            cg.fillPath()
+            cg.setStrokeColor(accent.withAlphaComponent(0.45).cgColor)
+            cg.setLineWidth(1.5)
+            cg.setLineDash(phase: 0, lengths: [6, 5])
+            cg.addPath(path)
+            cg.strokePath()
+            cg.setLineDash(phase: 0, lengths: [])
+
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .bold),
+                .foregroundColor: accent
+            ]
+            (card.title as NSString).draw(at: CGPoint(x: rect.minX + 14, y: rect.minY + 12), withAttributes: attrs)
+        }
+
+        // 2. Connections with arrowheads & labels
+        let cardsByID = Dictionary(uniqueKeysWithValues: board.cards.map { ($0.id, $0) })
+        let connColor = NSColor(red: 0.54, green: 0.42, blue: 0.98, alpha: 0.85)
+        for conn in board.connections {
+            guard let from = cardsByID[conn.fromCardID], let to = cardsByID[conn.toCardID] else { continue }
+            let p1 = toPt(from.x, from.y)
+            let p2 = toPt(to.x, to.y)
+            let ctrl = CGPoint(x: (p1.x + p2.x) / 2, y: min(p1.y, p2.y) - 34)
+            cg.setStrokeColor(connColor.cgColor)
+            cg.setLineWidth(2.2)
+            if conn.isDashed { cg.setLineDash(phase: 0, lengths: [6, 5]) }
+            cg.move(to: p1)
+            cg.addQuadCurve(to: p2, control: ctrl)
+            cg.strokePath()
+            cg.setLineDash(phase: 0, lengths: [])
+
+            if !conn.label.isEmpty {
+                let mid = CGPoint(x: 0.25 * p1.x + 0.5 * ctrl.x + 0.25 * p2.x, y: 0.25 * p1.y + 0.5 * ctrl.y + 0.25 * p2.y)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                    .foregroundColor: isDark ? NSColor.white : NSColor.black
+                ]
+                let sz = (conn.label as NSString).size(withAttributes: attrs)
+                let pill = CGRect(x: mid.x - sz.width / 2 - 8, y: mid.y - sz.height / 2 - 4, width: sz.width + 16, height: sz.height + 8)
+                let pPath = CGPath(roundedRect: pill, cornerWidth: 8, cornerHeight: 8, transform: nil)
+                cg.setFillColor((isDark ? NSColor(red: 0.14, green: 0.15, blue: 0.19, alpha: 0.96) : NSColor.white).cgColor)
+                cg.addPath(pPath)
+                cg.fillPath()
+                cg.setStrokeColor(connColor.withAlphaComponent(0.6).cgColor)
+                cg.setLineWidth(1)
+                cg.addPath(pPath)
+                cg.strokePath()
+                (conn.label as NSString).draw(at: CGPoint(x: pill.minX + 8, y: pill.minY + 4), withAttributes: attrs)
+            }
+        }
+
+        // 3. Regular cards & stickies
+        for card in board.cards where card.kind != .group {
+            let c = toPt(card.x, card.y)
+            let rect = CGRect(x: c.x - card.width / 2, y: c.y - card.height / 2, width: card.width, height: card.height)
+            let accent = palette[card.colorIndex % palette.count]
+            let path = CGPath(roundedRect: rect, cornerWidth: 12, cornerHeight: 12, transform: nil)
+
+            let fillCol: NSColor
+            if card.kind == .sticky {
+                fillCol = accent.withAlphaComponent(isDark ? 0.28 : 0.20)
+            } else {
+                fillCol = isDark ? NSColor(red: 0.14, green: 0.145, blue: 0.185, alpha: 1) : NSColor.white
+            }
+            cg.setFillColor(fillCol.cgColor)
+            cg.addPath(path)
+            cg.fillPath()
+            cg.setStrokeColor(accent.withAlphaComponent(0.55).cgColor)
+            cg.setLineWidth(1.4)
+            cg.addPath(path)
+            cg.strokePath()
+
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13.5, weight: .semibold),
+                .foregroundColor: isDark ? NSColor.white : NSColor.black
+            ]
+            let bodyAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11.5),
+                .foregroundColor: (isDark ? NSColor.white : NSColor.black).withAlphaComponent(0.68)
+            ]
+            (card.title as NSString).draw(in: CGRect(x: rect.minX + 14, y: rect.minY + 12, width: rect.width - 28, height: 22), withAttributes: titleAttrs)
+            (card.bodyText as NSString).draw(in: CGRect(x: rect.minX + 14, y: rect.minY + 38, width: rect.width - 28, height: max(20, rect.height - 50)), withAttributes: bodyAttrs)
+        }
+
+        NSGraphicsContext.restoreGraphicsState()
+
+        guard let pngData = rep.representation(using: .png, properties: [:]) else { return false }
+        let safeTitle = board.title
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let panel = NSSavePanel()
+        panel.title = "Export Canvas as PNG"
+        panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "Canvas" : safeTitle).png"
+        panel.allowedContentTypes = [.png]
+        guard panel.runModal() == .OK, let dest = panel.url else { return false }
+        do {
+            try pngData.write(to: dest, options: .atomic)
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+            return true
+        } catch {
+            return false
+        }
+    }
 }
