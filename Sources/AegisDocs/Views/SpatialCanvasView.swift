@@ -487,7 +487,7 @@ struct SpatialCanvasView: View {
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
             TextField("Search notes, snippets, courses...", text: $docPickerQuery)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(AegisTextFieldStyle())
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(matches.prefix(20)) { node in

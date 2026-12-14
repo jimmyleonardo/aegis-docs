@@ -318,7 +318,7 @@ struct SettingsSheet: View {
                     Text("Model Name")
                         .font(.callout.weight(.semibold))
                     TextField("e.g. llama3.2, gpt-4o-mini, claude-3-5-sonnet-latest", text: $librarian.modelName)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(AegisTextFieldStyle())
                 }
 
                 if librarian.provider == .ollama {
@@ -326,7 +326,7 @@ struct SettingsSheet: View {
                         Text("Ollama Server URL")
                             .font(.callout.weight(.semibold))
                         TextField("http://localhost:11434", text: $librarian.ollamaHost)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(AegisTextFieldStyle())
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
@@ -334,7 +334,7 @@ struct SettingsSheet: View {
                             .font(.callout.weight(.semibold))
                         HStack(spacing: 8) {
                             SecureField("sk-...", text: $apiKeyDraft)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(AegisTextFieldStyle())
                             Button("Save Key") {
                                 AegisKeychain.save(key: apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines), for: librarian.provider)
                                 store.showToast("Saved \(librarian.provider.rawValue) key to macOS Keychain")

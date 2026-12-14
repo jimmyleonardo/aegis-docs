@@ -92,6 +92,25 @@ enum AegisDS {
     static var subtleFill: Color { Color.primary.opacity(0.052) }
 }
 
+/// Unified modern 34pt Noura/Linear TextField style (replaces legacy 22pt macOS .roundedBorder everywhere).
+struct AegisTextFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .padding(.horizontal, 12)
+            .frame(height: AegisDS.buttonHeight)
+            .background(
+                RoundedRectangle(cornerRadius: AegisDS.controlRadius)
+                    .fill(Color(nsColor: .textBackgroundColor).opacity(0.85))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: AegisDS.controlRadius)
+                    .stroke(AegisDS.cardBorder, lineWidth: 1)
+            )
+    }
+}
+
 /// Noura-style Modular Workspace Toggles: turn spaces & plugins ON/OFF cleanly without deleting any data.
 @Observable
 @MainActor

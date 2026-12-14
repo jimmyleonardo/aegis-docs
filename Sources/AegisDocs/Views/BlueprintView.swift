@@ -306,7 +306,7 @@ struct BlueprintView: View {
                 .foregroundStyle(.secondary)
 
             TextField("Search notes, snippets, courses, files...", text: $docPickerQuery)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(AegisTextFieldStyle())
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {

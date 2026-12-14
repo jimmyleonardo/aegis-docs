@@ -730,7 +730,7 @@ struct MarkdownNoteEditorView: View {
                 .foregroundStyle(.secondary)
 
             TextField("Search doc, course, or file...", text: $wikiSearchText)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(AegisTextFieldStyle())
                 .font(.caption)
 
             ScrollView {

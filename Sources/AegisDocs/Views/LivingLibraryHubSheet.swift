@@ -400,10 +400,10 @@ struct LivingLibraryHubSheet: View {
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     TextField("Source (e.g. Architecture, API)", text: $postSource)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(AegisTextFieldStyle())
                         .frame(width: 170)
                     TextField("Finding or decision title...", text: $postTitle)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(AegisTextFieldStyle())
                     Button("Post") {
                         guard !postTitle.trimmingCharacters(in: .whitespaces).isEmpty else { return }
                         store.postManualMCPFinding(sourceMCP: postSource, title: postTitle, summary: postSummary.isEmpty ? postTitle : postSummary, tags: ["blackboard"])
@@ -413,7 +413,7 @@ struct LivingLibraryHubSheet: View {
                     .buttonStyle(AegisPrimaryButtonStyle())
                 }
                 TextField("Details or impact summary...", text: $postSummary)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(AegisTextFieldStyle())
             }
             .padding(18)
             .background(AegisDS.cardFill)
