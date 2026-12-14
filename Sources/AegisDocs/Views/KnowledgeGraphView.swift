@@ -389,6 +389,7 @@ struct KnowledgeGraphView: View {
     @State private var panOffset: CGSize = .zero
     @State private var dragStartPan: CGSize = .zero
     @State private var zoomScale: CGFloat = 0.80
+    @State private var pinchStartZoom: CGFloat? = nil
     @State private var canvasSize: CGSize = CGSize(width: 900, height: 650)
 
     // Interaction state
@@ -598,7 +599,6 @@ struct KnowledgeGraphView: View {
                             isSelected: activeClusterFilterID == nil
                         ) {
                             activeClusterFilterID = nil
-                            simulation.reheat(to: 0.45)
                         }
                         ForEach(snapshot.clusters) { cluster in
                             AegisFilterPillButton(
@@ -609,7 +609,6 @@ struct KnowledgeGraphView: View {
                                 tint: cluster.color
                             ) {
                                 activeClusterFilterID = (activeClusterFilterID == cluster.id) ? nil : cluster.id
-                                simulation.reheat(to: 0.45)
                             }
                         }
                     }
@@ -702,7 +701,6 @@ struct KnowledgeGraphView: View {
                 drawEdges(context: &context, size: size, visible: visible, highlighted: highlighted)
                 drawNodes(context: &context, size: size, visible: visible, highlighted: highlighted)
             }
-            .drawingGroup()
             .onChange(of: geo.size) { _, newSize in
                 if abs(canvasSize.width - newSize.width) > 1 || abs(canvasSize.height - newSize.height) > 1 {
                     canvasSize = newSize
@@ -752,7 +750,9 @@ struct KnowledgeGraphView: View {
                             let worldPt = screenToWorld(value.location, in: geo.size)
                             simulation.bodies[dragged]?.position = worldPt
                             simulation.bodies[dragged]?.velocity = .zero
-                            simulation.reheat(to: 0.35)
+                            // Keep structured layouts (Cards/Atlas/Orbital/Layered) rock-solid:
+                            // never wake force-directed gravity on drag so orbital rings & cards never collapse!
+                            simulation.alpha = 0
                         } else {
                             panOffset = CGSize(
                                 width: dragStartPan.width + value.translation.width,
@@ -787,10 +787,17 @@ struct KnowledgeGraphView: View {
                     }
                 }
             )
-            .gesture(
+            .simultaneousGesture(
                 MagnifyGesture()
                     .onChanged { val in
-                        zoomScale = max(0.20, min(2.5, val.magnification))
+                        if pinchStartZoom == nil {
+                            pinchStartZoom = zoomScale
+                        }
+                        let base = pinchStartZoom ?? zoomScale
+                        zoomScale = max(0.20, min(2.5, base * val.magnification))
+                    }
+                    .onEnded { _ in
+                        pinchStartZoom = nil
                     }
             )
         }
@@ -1297,7 +1304,6 @@ struct KnowledgeGraphView: View {
         let isSelected = activeClusterFilterID == id
         return Button {
             activeClusterFilterID = (activeClusterFilterID == id) ? nil : id
-            simulation.reheat(to: 0.45)
         } label: {
             HStack(spacing: 6) {
                 Circle()
