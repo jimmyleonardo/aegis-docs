@@ -165,6 +165,8 @@ struct DocItem: Identifiable, Codable, Hashable {
     var docStatus: DocPageStatus?
     var sourceFilePath: String?
     var sourceGitCommit: String?
+    var contentHash: String?
+    var lastSyncedAt: Date?
     var isFavorite: Bool
     var hasOfflineArchive: Bool
     var createdAt: Date
@@ -185,6 +187,8 @@ struct DocItem: Identifiable, Codable, Hashable {
         docStatus: DocPageStatus? = nil,
         sourceFilePath: String? = nil,
         sourceGitCommit: String? = nil,
+        contentHash: String? = nil,
+        lastSyncedAt: Date? = nil,
         isFavorite: Bool = false,
         hasOfflineArchive: Bool = false,
         createdAt: Date = Date(),
@@ -204,6 +208,8 @@ struct DocItem: Identifiable, Codable, Hashable {
         self.docStatus = docStatus
         self.sourceFilePath = sourceFilePath
         self.sourceGitCommit = sourceGitCommit
+        self.contentHash = contentHash
+        self.lastSyncedAt = lastSyncedAt
         self.isFavorite = isFavorite
         self.hasOfflineArchive = hasOfflineArchive
         self.createdAt = createdAt

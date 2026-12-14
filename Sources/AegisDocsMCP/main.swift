@@ -188,16 +188,24 @@ final class MCPStorage {
     var dirURL: URL {
         let configURL = localDirURL.appendingPathComponent("storage_config.json")
         if let data = try? Data(contentsOf: configURL),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let useICloud = obj["useICloudDrive"] as? Bool, useICloud {
-            let cloudRoot = fm.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
-            if fm.fileExists(atPath: cloudRoot.path) {
-                let cloudDir = cloudRoot.appendingPathComponent("AegisDocs", isDirectory: true)
-                if !fm.fileExists(atPath: cloudDir.path) {
-                    try? fm.createDirectory(at: cloudDir, withIntermediateDirectories: true)
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let custom = obj["customSyncFolderPath"] as? String, !custom.isEmpty {
+                let customDir = URL(fileURLWithPath: custom, isDirectory: true)
+                if !fm.fileExists(atPath: customDir.path) {
+                    try? fm.createDirectory(at: customDir, withIntermediateDirectories: true)
                 }
-                return cloudDir
+                return customDir
+            }
+            if let useICloud = obj["useICloudDrive"] as? Bool, useICloud {
+                let cloudRoot = fm.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+                if fm.fileExists(atPath: cloudRoot.path) {
+                    let cloudDir = cloudRoot.appendingPathComponent("AegisDocs", isDirectory: true)
+                    if !fm.fileExists(atPath: cloudDir.path) {
+                        try? fm.createDirectory(at: cloudDir, withIntermediateDirectories: true)
+                    }
+                    return cloudDir
+                }
             }
         }
         return localDirURL
@@ -1377,6 +1385,11 @@ final class AegisDocsMCPServer {
             [
                 "name": "list_flashcards",
                 "description": "Active Recall: extracts Q:/A: and #learn flashcards from AegisDocs notes for spaced-repetition review or AI-assisted quizzing.",
+                "inputSchema": ["type": "object", "properties": [:]]
+            ],
+            [
+                "name": "get_sync_status",
+                "description": "Returns AegisDocs Live Sync status: active cloud storage path (iCloud Drive, Google Drive, Custom Cloud, or Local), count of Online Docs, Code Snippets, and linked Local Folders.",
                 "inputSchema": ["type": "object", "properties": [:]]
             ]
         ]
@@ -2801,6 +2814,27 @@ final class AegisDocsMCPServer {
                 return toolTextResult("No Q:/A: flashcards found yet. Add 'Q: ...' and 'A: ...' lines or tag docs with #learn.")
             }
             return toolTextResult("# Active Recall Flashcards (\(cards.count))\n\n" + cards.joined(separator: "\n"))
+
+        case "get_sync_status":
+            let docs = storage.loadDocs()
+            let folders = storage.loadLocalFolders()
+            let onlineCount = docs.filter { $0.kind == "url" }.count
+            let snippetCount = docs.filter { $0.kind == "snippet" }.count
+            let activePath = storage.dirURL.path
+            let backend: String
+            if activePath.contains("CloudDocs") { backend = "iCloud Drive" }
+            else if activePath.contains("GoogleDrive") { backend = "Google Drive" }
+            else if activePath.contains("Dropbox") { backend = "Dropbox" }
+            else if activePath != storage.localDirURL.path { backend = "Custom Cloud Folder" }
+            else { backend = "Local Mac Only" }
+            return toolTextResult("""
+            # AegisDocs Live Sync Status
+            - **Active Cloud Backend:** \(backend)
+            - **Storage Path:** `\(activePath)`
+            - **Online Docs (URLs):** \(onlineCount)
+            - **Code Snippets:** \(snippetCount)
+            - **Linked Local Folders:** \(folders.count)
+            """)
 
         default:
             return toolTextResult("Unknown tool: \(name)", isError: true)

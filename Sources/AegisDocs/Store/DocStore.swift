@@ -87,7 +87,39 @@ final class DocStore {
         localAppSupportDir.appendingPathComponent("storage_config.json")
     }
 
+    var customSyncFolderPath: String? = nil
+
+    var detectedGoogleDriveAegisDir: URL? {
+        let cloudStorage = fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/CloudStorage", isDirectory: true)
+        guard let entries = try? fileManager.contentsOfDirectory(at: cloudStorage, includingPropertiesForKeys: nil) else { return nil }
+        if let gdrive = entries.first(where: { $0.lastPathComponent.hasPrefix("GoogleDrive-") }) {
+            let myDrive = gdrive.appendingPathComponent("My Drive", isDirectory: true)
+            if fileManager.fileExists(atPath: myDrive.path) {
+                return myDrive.appendingPathComponent("AegisDocs", isDirectory: true)
+            }
+            return gdrive.appendingPathComponent("AegisDocs", isDirectory: true)
+        }
+        return nil
+    }
+
+    var activeSyncBackendName: String {
+        if let custom = customSyncFolderPath, !custom.isEmpty {
+            if custom.contains("GoogleDrive") { return "Google Drive" }
+            if custom.contains("Dropbox") { return "Dropbox" }
+            if custom.contains("OneDrive") { return "OneDrive" }
+            return "Custom Cloud Folder"
+        }
+        return (isICloudSyncEnabled && isICloudDriveAvailable) ? "iCloud Drive" : "Local Mac Only"
+    }
+
     var appSupportDir: URL {
+        if let custom = customSyncFolderPath, !custom.isEmpty {
+            let dir = URL(fileURLWithPath: custom, isDirectory: true)
+            if !fileManager.fileExists(atPath: dir.path) {
+                try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            return dir
+        }
         if isICloudSyncEnabled && isICloudDriveAvailable {
             let dir = iCloudAegisDocsDir
             if !fileManager.fileExists(atPath: dir.path) {
@@ -270,22 +302,82 @@ final class DocStore {
 
     private struct StorageConfig: Codable {
         var useICloudDrive: Bool
+        var customSyncFolderPath: String?
     }
 
     private func loadStorageConfig() {
         guard let data = try? Data(contentsOf: storageConfigFileURL),
               let cfg = try? decoder.decode(StorageConfig.self, from: data) else {
             isICloudSyncEnabled = false
+            customSyncFolderPath = nil
             return
         }
         isICloudSyncEnabled = cfg.useICloudDrive && isICloudDriveAvailable
+        if let custom = cfg.customSyncFolderPath, !custom.isEmpty {
+            customSyncFolderPath = custom
+        }
     }
 
     private func saveStorageConfig() {
-        let cfg = StorageConfig(useICloudDrive: isICloudSyncEnabled)
+        let cfg = StorageConfig(useICloudDrive: isICloudSyncEnabled, customSyncFolderPath: customSyncFolderPath)
         if let data = try? encoder.encode(cfg) {
             try? data.write(to: storageConfigFileURL, options: .atomic)
         }
+    }
+
+    func setCustomSyncFolder(_ url: URL?) {
+        guard let url else {
+            customSyncFolderPath = nil
+            saveStorageConfig()
+            load()
+            loadLearningPaths()
+            loadLocalFolders()
+            loadKnowledgeGraph()
+            loadBlueprints()
+            loadCanvasBoard()
+            loadCustomFolders()
+            loadVersionHistory()
+            graphRevision += 1
+            showToast("Switched sync back to \(activeSyncBackendName)")
+            return
+        }
+
+        let targetDir = url.lastPathComponent == "AegisDocs" ? url : url.appendingPathComponent("AegisDocs", isDirectory: true)
+        try? fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
+
+        // Merge any existing library.json from target cloud folder so Mac #2 pulls existing docs safely!
+        let remoteLib = targetDir.appendingPathComponent("library.json")
+        if let data = try? Data(contentsOf: remoteLib),
+           let remoteItems = try? decoder.decode([DocItem].self, from: data) {
+            let localIDs = Set(items.map(\.id))
+            for r in remoteItems where !localIDs.contains(r.id) {
+                items.append(r)
+            }
+        }
+
+        customSyncFolderPath = targetDir.path
+        isICloudSyncEnabled = false
+        saveStorageConfig()
+        save()
+        saveLearningPaths()
+        saveLocalFolders()
+        saveKnowledgeGraph()
+        saveBlueprints()
+        saveCanvasBoard()
+        saveCustomFolders()
+        saveVersionHistory()
+        graphRevision += 1
+        showToast("Synced to \(activeSyncBackendName) (\(targetDir.lastPathComponent))")
+    }
+
+    func chooseCustomCloudSyncFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Cloud Sync Folder (Google Drive, Dropbox, OneDrive, or Git Repo)"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        setCustomSyncFolder(url)
     }
 
     func toggleICloudSync() {

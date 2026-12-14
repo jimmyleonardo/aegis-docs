@@ -44,6 +44,7 @@ struct MainWorkspaceView: View {
     @State private var isShowingOnboarding: Bool = false
     @State private var isShowingDiagramStudio: Bool = false
     @State private var isShowingLivingLibraryHub: Bool = false
+    @State private var isShowingLiveSyncCenter: Bool = false
     @State private var isConfirmingWorkspaceReset: Bool = false
     @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
     @AppStorage("AegisDocs.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
@@ -204,6 +205,7 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $isShowingOnboarding) { OnboardingWizardSheet() }
         .sheet(isPresented: $isShowingDiagramStudio) { DiagramStudioSheet() }
         .sheet(isPresented: $isShowingLivingLibraryHub) { LivingLibraryHubSheet() }
+        .sheet(isPresented: $isShowingLiveSyncCenter) { LiveSyncCenterSheet() }
         .sheet(isPresented: $store.isPresentingNewItemSheet) {
             ItemEditorSheet(
                 existingItem: nil,
@@ -742,6 +744,11 @@ struct MainWorkspaceView: View {
                     }
 
                     Section("Sync & Export") {
+                        Button {
+                            isShowingLiveSyncCenter = true
+                        } label: {
+                            Label("Live Sync Center (\(store.activeSyncBackendName))...", systemImage: "arrow.triangle.2.circlepath.icloud")
+                        }
                         Button {
                             store.toggleICloudSync()
                         } label: {
