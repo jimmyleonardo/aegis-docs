@@ -113,11 +113,18 @@ struct MainWorkspaceView: View {
             HStack(spacing: 0) {
                 Divider().opacity(0.45)
                 if showAI {
-                    AILibrarianChatView(librarian: aiLibrarian) {
-                        withAnimation(.snappy(duration: 0.22)) {
-                            isAILibrarianVisible = false
+                    AILibrarianChatView(
+                        librarian: aiLibrarian,
+                        onOpenDoc: { doc in
+                            selectedSpace = .library
+                            store.openInTab(doc)
+                        },
+                        onClose: {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                isAILibrarianVisible = false
+                            }
                         }
-                    }
+                    )
                     .frame(width: 330)
                 }
             }

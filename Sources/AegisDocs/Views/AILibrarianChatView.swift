@@ -4,6 +4,7 @@ import SwiftUI
 struct AILibrarianChatView: View {
     @Environment(DocStore.self) private var store
     @Bindable var librarian: AILibrarianService
+    let onOpenDoc: (DocItem) -> Void
     let onClose: () -> Void
 
     @State private var inputText: String = ""
@@ -162,19 +163,55 @@ struct AILibrarianChatView: View {
 
     @ViewBuilder
     private func messageBubble(_ msg: LibrarianMessage, index: Int) -> some View {
-        VStack(alignment: msg.isUser ? .trailing : .leading, spacing: 6) {
-            Text(msg.text)
+        let mentionedTitles = extractReferencedDocTitles(from: msg)
+
+        VStack(alignment: msg.isUser ? .trailing : .leading, spacing: 8) {
+            Text(formattedChatAttributed(msg.text))
                 .font(.callout)
                 .textSelection(.enabled)
-                .padding(10)
+                .tint(AegisDS.accent)
+                .environment(\.openURL, OpenURLAction { url in
+                    if url.scheme == "aegisdoc",
+                       let encoded = url.host?.removingPercentEncoding ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).removingPercentEncoding,
+                       openDocByTitle(encoded) {
+                        return .handled
+                    }
+                    return .systemAction
+                })
+                .padding(12)
                 .background(msg.isUser ? AegisDS.accent.opacity(0.16) : AegisDS.cardFill)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(msg.isUser ? AegisDS.accent.opacity(0.28) : AegisDS.cardBorder, lineWidth: 1))
 
-            if !msg.citedDocTitles.isEmpty {
-                Text("Sources: \(msg.citedDocTitles.prefix(4).joined(separator: ", "))")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+            // Clickable Doc Link Pills (1-click jump straight into any referenced doc!)
+            if !msg.isUser && !mentionedTitles.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(mentionedTitles, id: \.self) { title in
+                            Button {
+                                _ = openDocByTitle(title)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "doc.text")
+                                        .font(.caption2)
+                                    Text(title)
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .opacity(0.7)
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(AegisDS.accent.opacity(0.12))
+                                .foregroundStyle(AegisDS.accent)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open '\(title)'")
+                        }
+                    }
+                }
             }
 
             // Noura-style Diff / Edit Approval Gate!
@@ -220,6 +257,46 @@ struct AILibrarianChatView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: msg.isUser ? .trailing : .leading)
+    }
+
+    private func extractReferencedDocTitles(from msg: LibrarianMessage) -> [String] {
+        var titles: [String] = []
+        var seen = Set<String>()
+        for t in KnowledgeGraphEngine.extractWikiLinks(from: msg.text) + msg.citedDocTitles {
+            let key = t.lowercased()
+            if !seen.contains(key),
+               store.items.contains(where: { $0.title.caseInsensitiveCompare(t) == .orderedSame }) {
+                seen.insert(key)
+                titles.append(t)
+            }
+        }
+        return titles
+    }
+
+    /// Turns `[[Doc Title]]` into clickable Markdown links `[Doc Title](aegisdoc://open/Doc%20Title)` and renders bold/italic/code cleanly.
+    private func formattedChatAttributed(_ raw: String) -> AttributedString {
+        var transformed = raw
+        let wikiLinks = KnowledgeGraphEngine.extractWikiLinks(from: raw)
+        for title in wikiLinks {
+            if let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
+                transformed = transformed.replacingOccurrences(
+                    of: "[[\(title)]]",
+                    with: "[\(title)](aegisdoc://open/\(encoded))"
+                )
+            }
+        }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: transformed, options: options)) ?? AttributedString(raw)
+    }
+
+    @discardableResult
+    private func openDocByTitle(_ title: String) -> Bool {
+        if let doc = store.items.first(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame })
+            ?? store.items.first(where: { $0.title.localizedCaseInsensitiveContains(title) }) {
+            onOpenDoc(doc)
+            return true
+        }
+        return false
     }
 
     private func sendPrompt() {
