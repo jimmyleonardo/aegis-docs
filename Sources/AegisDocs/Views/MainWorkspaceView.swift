@@ -45,6 +45,7 @@ struct MainWorkspaceView: View {
     @State private var isShowingDiagramStudio: Bool = false
     @State private var isShowingLivingLibraryHub: Bool = false
     @State private var isShowingLiveSyncCenter: Bool = false
+    @State private var isShowingSettingsPopup: Bool = false
     @State private var isConfirmingWorkspaceReset: Bool = false
     @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
     @AppStorage("AegisDocs.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
@@ -206,6 +207,15 @@ struct MainWorkspaceView: View {
         .sheet(isPresented: $isShowingDiagramStudio) { DiagramStudioSheet() }
         .sheet(isPresented: $isShowingLivingLibraryHub) { LivingLibraryHubSheet() }
         .sheet(isPresented: $isShowingLiveSyncCenter) { LiveSyncCenterSheet() }
+        .sheet(isPresented: $isShowingSettingsPopup) {
+            SettingsSheet(
+                onOpenLivingLibrary: { isShowingLivingLibraryHub = true },
+                onOpenLiveSyncCenter: { isShowingLiveSyncCenter = true },
+                onOpenDiagramStudio: { isShowingDiagramStudio = true },
+                onOpenOnboarding: { isShowingOnboarding = true },
+                onSelectLibrarySpace: { selectedSpace = .library }
+            )
+        }
         .sheet(isPresented: $store.isPresentingNewItemSheet) {
             ItemEditorSheet(
                 existingItem: nil,
@@ -626,198 +636,26 @@ struct MainWorkspaceView: View {
                 .buttonStyle(.plain)
                 .help("Help & Feature Guide (⌘?)")
 
-                Menu {
-                    Section("Quick Capture") {
-                        Button {
-                            selectedSpace = .library
-                            store.openOrCreateDailyNote()
-                        } label: {
-                            Label("Today's Daily Note (⌘D)", systemImage: "calendar")
-                        }
-                    }
-
-                    Section("Smart Templates") {
-                        ForEach(DocTemplate.all) { tpl in
-                            Button {
-                                selectedSpace = .library
-                                store.createNoteFromTemplate(tpl, folderName: selectedFolderName)
-                            } label: {
-                                Label(tpl.name, systemImage: tpl.icon)
-                            }
-                        }
-                    }
-
-                    Section("Create & Import") {
-                        Button {
-                            selectedSpace = .library
-                            store.createLocalMarkdownFileViaPanel()
-                        } label: {
-                            Label("New Local .md File...", systemImage: "doc.badge.plus")
-                        }
-                        Button {
-                            store.newItemPresetKind = .snippet
-                            store.newItemPresetURL = nil
-                            store.newItemPresetTitle = nil
-                            store.isPresentingNewItemSheet = true
-                        } label: {
-                            Label("New Code Snippet", systemImage: "chevron.left.forwardslash.chevron.right")
-                        }
-                        Button {
-                            store.newItemPresetKind = .url
-                            store.newItemPresetURL = nil
-                            store.newItemPresetTitle = nil
-                            store.isPresentingNewItemSheet = true
-                        } label: {
-                            Label("Save Web / Tutorial URL", systemImage: "globe")
-                        }
-                        Button {
-                            store.isPresentingNewCourseSheet = true
-                        } label: {
-                            Label("New Learning Course", systemImage: "graduationcap")
-                        }
-                        Button {
-                            store.linkLocalFolderViaPanel()
-                        } label: {
-                            Label("Link Local .md Folder...", systemImage: "folder.badge.plus")
-                        }
-                    }
-
-                    Section("Tools") {
-                        Button {
-                            selectedSpace = .library
-                            selectedFolderName = nil
-                            store.activeTabID = nil
-                            store.loadDemoWorkspace()
-                        } label: {
-                            Label("Load Demo Workspace (Mock Docs)", systemImage: "sparkles.rectangle.stack")
-                        }
-                        Button {
-                            selectedSpace = .library
-                            store.openDashboardTab()
-                        } label: {
-                            Label("Learning Dashboard", systemImage: "square.grid.2x2")
-                        }
-                        Button {
-                            isShowingLivingLibraryHub = true
-                        } label: {
-                            Label("Living Library Hub (Health, Synthesis & Recall)...", systemImage: "brain.head.profile")
-                        }
-                        Button {
-                            isShowingDiagramStudio = true
-                        } label: {
-                            Label("Visual Diagram Studio (10 Types)...", systemImage: "point.3.connected.trianglepath.dotted")
-                        }
-                        Button {
-                            store.scanLocalRepoArchitecture()
-                        } label: {
-                            Label("Scan Repo → Architecture Map...", systemImage: "cpu.fill")
-                        }
-                        Button {
-                            selectedSpace = .library
-                            store.openPlaygroundTab()
-                        } label: {
-                            Label("Code Playground", systemImage: "play.rectangle")
-                        }
-                        Button {
-                            store.isShowingDocsetCatalog = true
-                        } label: {
-                            Label("Download Docs Packs...", systemImage: "arrow.down.circle")
-                        }
-                    }
-
-                    Section("Appearance") {
-                        Button {
-                            store.isShowingThemeSettings = true
-                        } label: {
-                            Label("Theme & Button Colors...", systemImage: "paintbrush.pointed")
-                        }
-                        ForEach(AppThemeMode.allCases) { mode in
-                            Button {
-                                store.setThemeMode(mode)
-                            } label: {
-                                Label(
-                                    store.themeMode == mode ? "\(mode.displayName) ✓" : mode.displayName,
-                                    systemImage: mode.systemImage
-                                )
-                            }
-                        }
-                    }
-
-                    Section("Sync & Export") {
-                        Button {
-                            isShowingLiveSyncCenter = true
-                        } label: {
-                            Label("Live Sync Center (\(store.activeSyncBackendName))...", systemImage: "arrow.triangle.2.circlepath.icloud")
-                        }
-                        Button {
-                            store.toggleICloudSync()
-                        } label: {
-                            Label(
-                                store.isICloudSyncEnabled ? "iCloud Sync: ON ✓" : "Enable iCloud Sync",
-                                systemImage: store.isICloudSyncEnabled ? "checkmark.icloud.fill" : "icloud"
-                            )
-                        }
-                        Button {
-                            store.exportVaultToMarkdownFolder()
-                        } label: {
-                            Label("Export .md Vault Folder...", systemImage: "folder.badge.gearshape")
-                        }
-                        Button {
-                            store.exportLibraryJSON()
-                        } label: {
-                            Label("Export JSON Backup...", systemImage: "square.and.arrow.up")
-                        }
-                        Button {
-                            store.importLibraryJSON()
-                        } label: {
-                            Label("Import JSON Backup...", systemImage: "square.and.arrow.down")
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            isConfirmingWorkspaceReset = true
-                        } label: {
-                            Label("Reset Workspace (Start Fresh)...", systemImage: "trash")
-                        }
-                    }
-
-                    Divider()
-                    Button {
-                        Task { await store.updater.checkForUpdates(silent: false) }
-                    } label: {
-                        Label(
-                            store.updater.hasUpdateAvailable ? "Update Available!" : "Check for Updates...",
-                            systemImage: "arrow.triangle.2.circlepath"
-                        )
-                    }
-                    Button {
-                        isShowingOnboarding = true
-                    } label: {
-                        Label("Welcome Wizard (Quick Tour)", systemImage: "hand.wave")
-                    }
-                    Button {
-                        store.isShowingHelp = true
-                    } label: {
-                        Label("Help & Shortcuts", systemImage: "questionmark.circle")
-                    }
+                Button {
+                    isShowingSettingsPopup = true
                 } label: {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 16))
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 15.5, weight: .medium))
                             .foregroundStyle(.secondary)
-                            .frame(width: 30, height: 30)
+                            .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                         if store.updater.hasUpdateAvailable {
                             Circle()
                                 .fill(Color.green)
                                 .frame(width: 7, height: 7)
-                                .offset(x: -3, y: 3)
+                                .offset(x: -2, y: 2)
                         }
                     }
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Theme, Tools, Sync & More")
+                .buttonStyle(.plain)
+                .help("Settings, Sync, Updates & Tools (⌘,)")
+                .keyboardShortcut(",", modifiers: .command)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
