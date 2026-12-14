@@ -40,7 +40,7 @@ struct HelpAboutSheet: View {
                             .foregroundStyle(accent)
                             .clipShape(Capsule())
                     }
-                    Text("Living Knowledge Library, 4-Mode Graph, Diagram Studio & 37-Tool MCP Hub")
+                    Text("Living Knowledge Library, Tasks & Calendar, 4-Mode Graph, AI Librarian & 41-Tool MCP Hub")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Text("Created by **Jimmy Leonardo** · MIT Open Source")
@@ -111,40 +111,40 @@ struct HelpAboutSheet: View {
                 number: 1,
                 icon: "square.and.pencil",
                 color: accent,
-                title: "Capture & Link Knowledge (⌘N)",
-                detail: "Press **⌘N** to create a Markdown note. Type **`[[`** to link another doc, **`/`** for Slash Commands (`/mermaid`, `/callout`, `/table`, `/checklist`), or tag with **`#topic`**. Pin a doc to a local code file via **Pin Code** to track Git freshness."
+                title: "Capture, Dictate & Link Knowledge (⌘N)",
+                detail: "Press **⌘N** to create a Markdown note. Type **`[[`** to link another doc, **`/`** for Slash Commands (`/mermaid`, `/callout`, `/table`), or click the **Mic** icon for on-device Voice Dictation. Click **Pin Code** to track Git freshness."
             )
 
             quickStepRow(
                 number: 2,
-                icon: "point.3.connected.trianglepath.dotted",
-                color: Color(red: 0.16, green: 0.78, blue: 0.62),
-                title: "Explore & Trace Impact in 4-Mode Graph (⌘G)",
-                detail: "Open **Graph** and switch between **Cards** (clean glass cards), **Atlas** (radial star-map), **Orbital** (solar system clusters), and **Layered** (architecture columns). Click any node to trace **Upstream** dependencies, **Downstream** blast radius, or shortest **Route**."
+                icon: "calendar",
+                color: .red,
+                title: "Tasks, Meetings & Apple Calendar Sync",
+                detail: "Open **Tasks & Calendar** in the sidebar. Create a Task or Meeting, attach any doc via **Link Doc**, and click **Sync Calendar** to push it straight into macOS Apple Calendar — or click **Import Calendar** to pull upcoming 14 days of events."
             )
 
             quickStepRow(
                 number: 3,
-                icon: "compass.drawing",
-                color: .orange,
-                title: "Explain & Share Architectures (Blueprints, Canvas & Diagram Studio)",
-                detail: "Use **⋯ → Visual Diagram Studio** to generate 10 diagram types in 1 click, **Blueprints → Explainer View** for conclusion-first docs + **Export Explainer** (offline HTML), or **Canvas → Story** for step-by-step guided walkthroughs."
+                icon: "point.3.connected.trianglepath.dotted",
+                color: Color(red: 0.16, green: 0.78, blue: 0.62),
+                title: "Explore in 4-Mode Graph (⌘G) & AI Librarian",
+                detail: "Switch Graph between **Cards**, **Atlas**, **Orbital**, and **Layered** to trace **Upstream / Downstream / Route**. Click **AI (`sparkles`)** in the top-right toolbar to chat with your entire Library offline for free (0 setup via Apple NaturalLanguage)."
             )
 
             quickStepRow(
                 number: 4,
                 icon: "brain.head.profile",
                 color: .blue,
-                title: "Keep Your Library Self-Healing (Living Library Hub)",
-                detail: "Open **⋯ → Living Library Hub** to check your **Health Score**, convert **Unlinked Mentions** in 1 click, **Synthesize** a whole folder into a Master Source-of-Truth doc, and review **Active Recall Flashcards** (`#learn` or `Q:` / `A:`)."
+                title: "Keep Your Library Alive (Settings ⌘,)",
+                detail: "Press **⌘,** (gear icon) to open **Settings**: customize Theme & Modules, configure **Live Sync Center** (iCloud / Google Drive / Online Docs / Snippets), schedule **Auto-Pilot Orbs**, or open **Living Library Hub** (Health Radar, Synthesis, Blackboard & Flashcards)."
             )
 
             quickStepRow(
                 number: 5,
                 icon: "antenna.radiowaves.left.and.right",
                 color: .green,
-                title: "Connect Your AI & MCP Agents",
-                detail: "Click **Connect MCP** in the bottom-left sidebar to link Antigravity, Claude, Cursor, or Codex. Your AI agents can read context (`get_build_context`), post findings to the **Shared MCP Blackboard**, draw Canvas diagrams, and record session learnings automatically."
+                title: "Connect Your AI & MCP Agents (41 Tools)",
+                detail: "Click **Connect MCP** in the bottom-left sidebar to link Antigravity, Claude, Cursor, or Codex. Your AI agents share the exact same cloud folder, read context (`get_build_context`), create tasks/meetings, draw Canvas diagrams, and post findings live."
             )
         }
     }
@@ -192,14 +192,27 @@ struct HelpAboutSheet: View {
         )
 
         helpCard(
+            icon: "calendar",
+            color: .red,
+            title: "Tasks, Meetings & Native Apple Calendar Sync",
+            subtitle: "Connect action items and meetings directly to your docs and macOS Calendar.",
+            points: [
+                "**Link to Docs**: Every Task and Meeting can attach multiple Library docs (`Link Doc`) — click any doc pill to jump straight to it.",
+                "**1-Click Push to Apple Calendar**: Set a Due Date on a Task or schedule a Meeting, then click **Sync Calendar**. macOS will ask for Calendar permission once; AegisDocs creates/updates the event without duplicates (including linked `[[Doc]]` titles in notes).",
+                "**Import from Apple Calendar**: Click **Import Calendar** to pull your next 14 days of Apple Calendar events into AegisDocs, then click **Create Note** on any meeting to open a linked Markdown Meeting Note ready for Voice Dictation."
+            ]
+        )
+
+        helpCard(
             icon: "arrow.triangle.2.circlepath",
             color: .blue,
-            title: "Flagship Auto-Update, Sync & Fresh Start",
-            subtitle: "Effortless upgrades, iCloud sync, and clean workspace controls.",
+            title: "Live Sync Center, Auto-Update, AI Librarian & Settings (⌘,)",
+            subtitle: "Everything cleanly organized inside the Settings popup dialog.",
             points: [
-                "**1-Click In-Place Auto-Update**: Background checks (Every 4 Hours / Daily / Manual), **Stable / Beta** channels, live download progress, SHA-256 + macOS code-signature verification, and automatic atomic **Install & Relaunch**.",
-                "**iCloud Drive Sync (⋯ Menu)**: Syncs all notes, graph links, blueprints, canvases, version history, and image attachments seamlessly across your Macs.",
-                "**Reset Workspace (⋯ → Sync & Export)**: Start fresh anytime with a safe confirmation dialog (local `.md` files on disk are never deleted)."
+                "**Multi-Mac Cloud Sync (Settings → Cloud & Sync)**: Choose **iCloud Drive** (same Apple ID), **Google Drive** (auto-detected), or any **Custom Cloud Folder** (Dropbox / OneDrive / Git). `aegisdocs-mcp` follows the exact same folder.",
+                "**Online Docs & Snippet Sync**: Open **Live Sync Center** to pull live web URLs into offline Markdown (with SHA-256 change detection), sync pinned code snippets from local files, and export snippets to **VS Code / Cursor**.",
+                "**Built-in AI Librarian & Auto-Pilot Orbs**: Default **Built-in Offline** mode works immediately with 0 setup (or switch to Ollama / OpenAI / Anthropic / DeepSeek / Groq with Keychain security). Schedule background maintenance via **Auto-Pilot Orbs**.",
+                "**1-Click In-Place Auto-Update**: Background checks, **Stable / Beta** channels, live download progress, SHA-256 + macOS code-signature verification, and automatic atomic **Install & Relaunch**."
             ]
         )
     }
@@ -224,14 +237,14 @@ struct HelpAboutSheet: View {
         helpCard(
             icon: "antenna.radiowaves.left.and.right",
             color: .green,
-            title: "37 MCP Tools + Resources + Prompts",
+            title: "41 MCP Tools + Resources + Prompts",
             subtitle: "Use AegisDocs as the shared Source of Truth across Antigravity, Claude, Cursor & Codex.",
             points: [
                 "**Setup**: Click **Connect MCP** (bottom-left sidebar) → click **Connect** for your AI client, then restart the client. Bundle skill available at `skills/aegisdocs/SKILL.md`.",
                 "**Before Coding**: \"Call `get_build_context` on aegisdocs for Auth API, and check `get_library_health` for any outdated docs.\"",
-                "**Visual & PR Impact**: \"Call `upsert_canvas_diagram` to map this service flow, or `highlight_pr_impact` for changed modules in this PR.\"",
-                "**One-Page Explainers**: \"Call `generate_explainer_page` on aegisdocs to build a conclusion-first HTML explainer for this incident.\"",
-                "**Cross-MCP & Memory**: Use `broadcast_mcp_message` for inter-agent updates, `synthesize_cluster` to merge a topic, and `record_session_learning` to save solved bugs permanently."
+                "**Tasks & Meetings**: AI agents can call `create_task`, `list_tasks`, and `create_meeting` linked directly to your docs.",
+                "**Visual & Explainers**: Call `upsert_canvas_diagram`, `highlight_pr_impact`, or `generate_explainer_page` for interactive visuals.",
+                "**Cross-MCP & Memory**: Use `broadcast_mcp_message`, `synthesize_cluster`, `get_sync_status`, and `record_session_learning`."
             ]
         )
     }
@@ -255,6 +268,7 @@ struct HelpAboutSheet: View {
                 shortcutRow("⌘⇧D", "Global Hotkey — Summon AegisDocs from any app")
                 shortcutRow("⌘T / ⌘W", "New Web Tab / Close Active Tab")
                 shortcutRow("⌘R", "Run Code (inside Playground)")
+                shortcutRow("⌘,", "Open Settings Popup (Theme, Modules, AI, Orbs, Sync & Updates)")
                 shortcutRow("⌘?", "Open this Help & Guide window")
             }
             .padding(14)
