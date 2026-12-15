@@ -4,6 +4,7 @@ import NaturalLanguage
 /// Offline local semantic similarity engine using Apple's built-in NaturalLanguage framework
 /// plus character/token cosine similarity fallback so it works across English, Indonesian, and code terms.
 enum SemanticEngine {
+    private static let embeddingLock = NSLock()  // NLEmbedding is not thread-safe
     nonisolated(unsafe) private static let wordEmbedding: NLEmbedding? = NLEmbedding.wordEmbedding(for: .english)
 
     /// Returns a semantic similarity score in `0.0...1.0` between two documents.
@@ -65,7 +66,7 @@ enum SemanticEngine {
         var count: Double = 0
         // Cap unique tokens for snappy performance
         for token in Array(Set(tokens)).prefix(28) {
-            guard let vec = emb.vector(for: token) else { continue }
+            guard let vec = embeddingLock.withLock({ emb.vector(for: token) }) else { continue }
             if sum == nil {
                 sum = vec
             } else if sum!.count == vec.count {

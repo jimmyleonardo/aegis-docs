@@ -106,12 +106,16 @@ struct Embedder: Sendable {
         return obj
     }
 
+    private static let sentenceLock = NSLock()
     nonisolated(unsafe) private static let sentenceModel: NLEmbedding? = NLEmbedding.sentenceEmbedding(for: .english)
 
     /// Apple sentence embedding, falling back to a hashed bag-of-words vector so it never fails.
     static func onDeviceVector(_ text: String) -> [Float] {
         let clipped = String(text.prefix(2000))
-        if let emb = sentenceModel, let v = emb.vector(for: clipped) {
+        // NLEmbedding is not thread-safe: indexing and evals can embed at the same time,
+        // so every call goes through one lock (concurrent use crashed in CoreNLP).
+        let vector = sentenceLock.withLock { sentenceModel?.vector(for: clipped) }
+        if let v = vector {
             var out = v.map(Float.init)
             out.append(contentsOf: hashedVector(clipped, dims: 128))
             return normalize(out)
