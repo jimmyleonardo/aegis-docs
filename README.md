@@ -13,7 +13,7 @@
 
 ---
 
-> 📘 **New here?** Read the [User Guide (Bahasa Indonesia)](docs/USER_GUIDE.md), also available in-app under **Home → Guide**.
+> 📘 **New here?** Read the [User Guide](docs/USER_GUIDE.md), also available in-app under **Home → Guide**.
 
 ## Case study
 

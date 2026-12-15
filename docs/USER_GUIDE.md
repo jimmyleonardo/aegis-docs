@@ -1,39 +1,39 @@
-# Panduan AegisDocs
+# AegisDocs User Guide
 
-AegisDocs adalah **sumber kebenaran** untuk docs, task, dan agent AI kamu. Panduan yang sama ada di dalam app: **Home → Guide**.
+AegisDocs is the **source of truth** for your docs, tasks and AI agents. The same guide is available in-app under **Home → Guide**.
 
-## Mulai dalam 5 langkah
-1. **Isi library**: klik **New Note** (⌘N), atau buka folder vault (⚙︎ di Home → *Show in Finder*) lalu taruh file `.md` di sana. File itu akan masuk otomatis.
-2. **Pilih AI**: *Settings → AI Librarian*, lalu pilih Claude/OpenAI (isi API key) atau Ollama (lokal). Tanpa AI, pencarian dan heal tetap jalan; hanya jawaban tertulis yang tidak.
-3. **Tekan Heal now** di Home. Ini membangun index pencarian dan memeriksa library: link rusak, duplikat, docs usang.
-4. **Hubungkan Claude Code / Cursor**: klik **Connect MCP** di kiri bawah. Agent di IDE langsung bisa membaca docs dan Work Items.
-5. **Petakan repo**: buka **Architecture → Choose repo** untuk melihat modul mana yang belum punya docs.
+## Get started in 5 steps
+1. **Fill your library**: click **New Note** (⌘N), or open the vault folder (⚙︎ on Home → *Show in Finder*) and drop `.md` files there. They are imported automatically.
+2. **Choose an AI**: *Settings → AI Librarian*, then pick Claude/OpenAI (add an API key) or Ollama (local). Without AI, search and healing still work; only written answers do not.
+3. **Press Heal now** on Home. This builds the search index and checks the library for broken links, duplicates and outdated docs.
+4. **Connect Claude Code / Cursor**: click **Connect MCP** at the bottom left. Agents in your IDE can then read your docs and Work Items.
+5. **Map a repo**: open **Architecture → Choose repo** to see which modules have no docs yet.
 
-## Layar-layar
-| Layar | Untuk apa | Yang perlu diketahui |
+## Screens
+| Screen | Purpose | Good to know |
 |---|---|---|
-| **Home** | Ringkasan kesehatan library | *Review* = semua perbaikan menunggu persetujuanmu; *Auto* = perbaikan kecil yang aman langsung diterapkan. *Heal now* menjalankan pemeriksaan (otomatis juga tiap 10 menit). |
-| **Ask Library** | Bertanya ke docs kamu | Jawaban hanya dari docs, dengan sumber `[1] [2]` yang bisa diklik. *Save as doc* menyimpan jawaban bagus sebagai doc baru. |
-| **Work Items** | Ide, PRD, bug, task | Isi *acceptance criteria* (syarat selesai yang bisa dites). *Draft criteria* / *Break into tasks* memakai AI. Geser kartu Inbox → Spec'd → **Ready**; agent mengambil task dari Ready. Tanpa MCP: *Copy agent context*. |
-| **Heal Queue** | Usulan perbaikan | Lihat diff (merah = hapus, hijau = tambah), lalu *Apply* atau *Dismiss*. Semua perubahan bisa di-undo lewat version history. *Code drift* = doc lebih tua dari kodenya. |
-| **Architecture** | Peta repo | "no docs" merah = belum terdokumentasi; segitiga oranye = docs usang; garis merah putus-putus = dependensi melingkar. |
-| **Databases** | Tabel / board ala Notion | Ubah status lewat kolom Status, atau geser kartu di Board. |
-| **Insights** | Mengukur kualitas | *RAG Evals*: MRR lebih tinggi = pencarian lebih baik, lalu *Use best configuration*. *Usage*: pemakaian AI dan token. *Healing*: persentase usulan yang kamu terima. |
+| **Home** | Library health at a glance | *Review* = every fix waits for your approval; *Auto* = small, safe fixes are applied automatically. *Heal now* runs the checks (they also run every 10 minutes). |
+| **Ask Library** | Ask questions about your docs | Answers come only from your docs, with clickable sources `[1] [2]`. *Save as doc* keeps a good answer as a new doc. |
+| **Work Items** | Ideas, PRDs, bugs, tasks | Add *acceptance criteria* (testable conditions for done). *Draft criteria* / *Break into tasks* use AI. Drag cards Inbox → Spec'd → **Ready**; agents claim tasks from Ready. Without MCP: *Copy agent context*. |
+| **Heal Queue** | Suggested fixes | Read the diff (red = removed, green = added), then *Apply* or *Dismiss*. Every change can be undone via version history. *Code drift* = the doc is older than its code. |
+| **Architecture** | Repo map | Red "no docs" = undocumented; orange triangle = outdated docs; dashed red line = circular dependency. |
+| **Databases** | Notion-style table / board | Change status in the Status column, or drag cards in Board mode. |
+| **Insights** | Measure quality | *RAG Evals*: higher MRR = better search, then *Use best configuration*. *Usage*: AI calls and tokens. *Healing*: share of fixes you accepted. |
 
-## Privasi (⚙︎ di Home)
-- **Local-only**: tidak ada data yang dikirim ke AI online (pakai embedding Apple + Ollama).
-- **Redact secrets**: API key, token, password, dan email disensor sebelum dikirim ke AI online.
+## Privacy (⚙︎ on Home)
+- **Local-only**: nothing is sent to hosted AI (Apple embeddings + Ollama).
+- **Redact secrets**: API keys, tokens, passwords and emails are redacted before anything is sent to hosted AI.
 
-## Alur kerja dengan Claude Code
-1. Buat Work Item (di app, atau minta agent: *"create an aegisdocs work item: bug …"*).
-2. Lengkapi acceptance criteria, lalu pindahkan ke **Ready**.
-3. Di Claude Code:
+## Working with Claude Code
+1. Create a Work Item (in the app, or ask the agent: *"create an aegisdocs work item: bug …"*).
+2. Complete the acceptance criteria and move it to **Ready**.
+3. In Claude Code:
    > Use aegisdocs: call `next_task` for my repo, then `get_task_context`. Implement it with tests, run the build, then `report_progress` with status review and any lesson learned.
-4. Cek hasilnya di **Work Items** (status *In Review*, log agent, hasil test), lalu review PR-nya.
-5. Kalau ada doc yang jadi usang, agent memanggil `report_outdated`, dan doc itu muncul di **Heal Queue**.
+4. Check the result in **Work Items** (status *In Review*, agent log, test results), then review the PR.
+5. If a doc became outdated, the agent calls `report_outdated` and the doc appears in the **Heal Queue**.
 
-## Tanya-jawab
-- **Library saya kosong / angka 0 semua?** Isi docs dulu (langkah 1), lalu tekan *Heal now*.
-- **Ask Library tidak menulis jawaban?** Pilih AI provider (langkah 2). Tanpa AI, yang ditampilkan adalah potongan docs yang paling relevan.
-- **Aman tidak perbaikan otomatisnya?** Mode *Review* tidak mengubah apa pun tanpa persetujuanmu, dan setiap perubahan bisa di-undo.
-- **Di mana file saya?** ⚙︎ di Home → *Markdown vault → Show in Finder*.
+## FAQ
+- **My library is empty / everything shows 0?** Add docs first (step 1), then press *Heal now*.
+- **Ask Library doesn't write answers?** Choose an AI provider (step 2). Without one, it shows the most relevant passages instead.
+- **Are automatic fixes safe?** *Review* mode changes nothing without your approval, and every change can be undone.
+- **Where are my files?** ⚙︎ on Home → *Markdown vault → Show in Finder*.
