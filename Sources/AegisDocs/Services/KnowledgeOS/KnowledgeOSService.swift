@@ -211,15 +211,22 @@ final class KnowledgeOS {
         guard vaultEnabled, let store, !store.libraryLoadFailed, let root = vaultURL else { return }
         let items = store.items
         let known = knownVaultIDs
+        let map = localPathMapURL
         Task.detached(priority: .utility) {
-            MarkdownVault.export(items: items, to: root, knownIDs: known)
+            MarkdownVault.export(items: items, to: root, knownIDs: known, mapURL: map)
         }
     }
 
     /// Synchronous export used by sync flows, so files are on disk before committing.
     func exportVaultBlocking() {
         guard vaultEnabled, let store, !store.libraryLoadFailed, let root = vaultURL else { return }
-        MarkdownVault.export(items: store.items, to: root, knownIDs: knownVaultIDs)
+        MarkdownVault.export(items: store.items, to: root, knownIDs: knownVaultIDs, mapURL: localPathMapURL)
+    }
+
+    /// Per-machine file path map (kept outside the vault so it is never shared).
+    var localPathMapURL: URL? {
+        guard let store, let root = vaultURL else { return nil }
+        return store.localAppSupportDir.appendingPathComponent("vault_paths_\(MarkdownText.sha(root.standardizedFileURL.path)).json")
     }
 
     // MARK: Known vault ids (per machine, never synced)
@@ -265,6 +272,9 @@ final class KnowledgeOS {
             }
         }
 
+        // Ask iCloud to fetch placeholders; deletions are re-evaluated once they are downloaded.
+        for placeholder in result.pendingDownloads { try? FileManager.default.startDownloadingUbiquitousItem(at: placeholder) }
+
         // Duplicate files for one doc become reviewable conflicts; the duplicate file is then removed.
         for c in result.conflicts {
             guard let current = store.items.first(where: { $0.id == c.id }) else { continue }
@@ -277,7 +287,10 @@ final class KnowledgeOS {
         }
         if !result.conflicts.isEmpty { trimAndSaveQueue() }
 
-        saveKnownVaultIDs(result.presentIDs.union(result.created.map(\.item.id)))
+        // While files are still downloading, keep the previous known set so nothing is forgotten.
+        saveKnownVaultIDs(result.pendingDownloads.isEmpty
+                          ? result.presentIDs.union(result.created.map(\.item.id))
+                          : known.union(result.presentIDs).union(result.created.map(\.item.id)))
         let n = result.updated.count + result.created.count + deleted + result.conflicts.count
         if n > 0 {
             var parts: [String] = []

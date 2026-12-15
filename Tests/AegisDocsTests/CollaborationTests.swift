@@ -162,3 +162,57 @@ final class GitSyncTests: XCTestCase {
         XCTAssertNotNil(out.error)
     }
 }
+
+final class SharedVaultRegressionTests: XCTestCase {
+    private var root: URL!
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("reg-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
+
+    /// Each machine keeps its own path map; a shared map must never make one machine delete another's new docs.
+    func testSharedFolderNeverDeletesTeammatesNewDocs() {
+        let mapA = root.deletingLastPathComponent().appendingPathComponent("mapA-\(UUID().uuidString).json")
+        let mapB = root.deletingLastPathComponent().appendingPathComponent("mapB-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: mapA); try? FileManager.default.removeItem(at: mapB) }
+        let mine = DocItem(title: "Mine", kind: .note, category: .other, notesMarkdown: "a")
+        let theirs = DocItem(title: "Theirs", kind: .note, category: .other, notesMarkdown: "b")
+        MarkdownVault.export(items: [mine], to: root, mapURL: mapA)
+        MarkdownVault.export(items: [mine, theirs], to: root, mapURL: mapB)   // teammate adds a doc
+        MarkdownVault.export(items: [mine], to: root, mapURL: mapA)           // I export before importing it
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Other/Theirs.md").path))
+    }
+
+    /// Different local timestamps for the same content must not make machines rewrite each other's files forever.
+    func testNoRewritePingPongOnTimestampOnlyDifferences() {
+        var a = DocItem(title: "Spec", kind: .note, category: .other, notesMarkdown: "same")
+        a.updatedAt = Date(timeIntervalSince1970: 1_000)
+        var b = a
+        b.updatedAt = Date(timeIntervalSince1970: 2_000)
+        XCTAssertEqual(MarkdownVault.export(items: [a], to: root), 1)
+        XCTAssertEqual(MarkdownVault.export(items: [b], to: root), 0, "only the timestamp differs: no rewrite")
+        XCTAssertEqual(MarkdownVault.export(items: [a], to: root), 0)
+        b.notesMarkdown = "changed"
+        XCTAssertEqual(MarkdownVault.export(items: [b], to: root), 1, "real changes are still written")
+    }
+
+    /// Files iCloud has not downloaded yet must not look like deletions.
+    func testICloudPlaceholdersBlockDeletionDetection() throws {
+        let a = DocItem(title: "A", kind: .note, category: .other, notesMarkdown: "a")
+        let b = DocItem(title: "B", kind: .note, category: .other, notesMarkdown: "b")
+        MarkdownVault.export(items: [a, b], to: root)
+        try FileManager.default.removeItem(at: root.appendingPathComponent("Other/B.md"))
+        try Data().write(to: root.appendingPathComponent("Other/.B.md.icloud"))
+        let result = MarkdownVault.scanForChanges(items: [a, b], root: root, knownIDs: [a.id, b.id])
+        XCTAssertTrue(result.deletedIDs.isEmpty)
+        XCTAssertEqual(result.pendingDownloads.count, 1)
+    }
+
+    func testHiddenFoldersAreIgnored() throws {
+        let hidden = root.appendingPathComponent(".obsidian")
+        try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+        try "# not a doc".write(to: hidden.appendingPathComponent("workspace.md"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(MarkdownVault.scanForChanges(items: [], root: root).created.isEmpty)
+    }
+}

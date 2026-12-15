@@ -331,10 +331,12 @@ enum MarkdownVault {
     /// - Docs deleted locally have their files removed, unless that would remove a suspicious share of the vault
     ///   (e.g. an empty library after a failed load), in which case no file is deleted.
     @discardableResult
-    static func export(items: [DocItem], to root: URL, knownIDs: Set<UUID> = []) -> Int {
+    static func export(items: [DocItem], to root: URL, knownIDs: Set<UUID> = [], mapURL customMapURL: URL? = nil) -> Int {
         let fm = FileManager.default
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let mapURL = root.appendingPathComponent(".aegis/paths.json")
+        // The path map is per machine. Shared vaults must pass a local `mapURL`, otherwise one machine could
+        // mistake a teammate's new doc for one it deleted.
+        let mapURL = customMapURL ?? root.appendingPathComponent(".aegis/paths.json")
         try? fm.createDirectory(at: mapURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var pathMap = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: mapURL))) ?? [:]
 
@@ -349,16 +351,16 @@ enum MarkdownVault {
             used.insert(rel.lowercased())
             let key = item.id.uuidString
             let url = root.appendingPathComponent(rel)
-            if let old = pathMap[key] {
-                let oldURL = root.appendingPathComponent(old)
-                let oldExists = fm.fileExists(atPath: oldURL.path)
-                // Deleted elsewhere (shared vault): do not resurrect it.
-                if knownIDs.contains(item.id) && !oldExists && !fm.fileExists(atPath: url.path) { continue }
-                if old != rel && oldExists { try? fm.removeItem(at: oldURL) }
-            }
+            let oldURL = pathMap[key].map { root.appendingPathComponent($0) }
+            let oldExists = oldURL.map { fm.fileExists(atPath: $0.path) } ?? false
+            // Present at the last scan but gone now: deleted elsewhere (shared vault). Do not resurrect it.
+            if knownIDs.contains(item.id) && !oldExists && !fm.fileExists(atPath: url.path) { continue }
+            if let oldURL, oldExists, oldURL.standardizedFileURL != url.standardizedFileURL { try? fm.removeItem(at: oldURL) }
             pathMap[key] = rel
             let content = render(item)
-            if let existing = try? String(contentsOf: url, encoding: .utf8), existing == content { continue }
+            // Ignore differences in timestamps only: machines keep their own clocks, and rewriting for that
+            // would make shared vaults ping-pong forever.
+            if let existing = try? String(contentsOf: url, encoding: .utf8), signature(existing) == signature(content) { continue }
             try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if (try? content.write(to: url, atomically: true, encoding: .utf8)) != nil { written += 1 }
         }
@@ -382,6 +384,13 @@ enum MarkdownVault {
         if let data = try? JSONEncoder().encode(pathMap) { try? data.write(to: mapURL, options: .atomic) }
         ensureGitIgnore(root)
         return written
+    }
+
+    /// File content without the volatile `created:` / `updated:` frontmatter lines.
+    static func signature(_ text: String) -> String {
+        text.components(separatedBy: "\n")
+            .filter { !$0.hasPrefix("updated: ") && !$0.hasPrefix("created: ") }
+            .joined(separator: "\n")
     }
 
     /// Keeps per-machine state out of git.
@@ -416,6 +425,9 @@ enum MarkdownVault {
         var presentIDs: Set<UUID> = []
         /// Duplicate files for the same doc (iCloud "Name 2.md", Dropbox "conflicted copy").
         var conflicts: [Conflict] = []
+        /// iCloud placeholders (".Name.md.icloud") not downloaded yet. While any exist, missing files
+        /// must not be treated as deletions.
+        var pendingDownloads: [URL] = []
     }
 
     private static func relativeFolder(of url: URL, root: URL) -> String? {
@@ -443,13 +455,21 @@ enum MarkdownVault {
     static func scanForChanges(items: [DocItem], root: URL, knownIDs: Set<UUID> = []) -> ImportResult {
         let fm = FileManager.default
         var result = ImportResult()
-        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey],
-                                             options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return result }
+        // Hidden files are not skipped by the enumerator so iCloud placeholders can be seen; hidden folders
+        // (.git, .aegis, .obsidian) and other hidden files are skipped below.
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
+                                             options: [.skipsPackageDescendants]) else { return result }
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
         // Group files by doc id first so duplicates (sync conflicts) can be detected.
         var filesByID: [UUID: [(url: URL, text: String, parsed: ParsedFile, date: Date)]] = [:]
         for case let url as URL in enumerator {
+            let name = url.lastPathComponent
+            if name.hasPrefix(".") {
+                if name.lowercased().hasSuffix(".md.icloud") { result.pendingDownloads.append(url); continue }
+                if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { enumerator.skipDescendants() }
+                continue
+            }
             // Work items are mirrored by WorkItemLogic and must never come back as docs.
             if url.lastPathComponent == workItemsFolder { enumerator.skipDescendants(); continue }
             guard url.pathExtension.lowercased() == "md",
@@ -495,8 +515,8 @@ enum MarkdownVault {
                                             folder: folderOnDisk), file.url, false))
                 continue
             }
-            // Only import when the file differs from what AegisDocs would write…
-            guard file.text != render(item) else { continue }
+            // Only import when the file's content differs from what AegisDocs would write…
+            guard signature(file.text) != signature(render(item)) else { continue }
             // …and was modified after the doc (a stale file must never overwrite newer in-app/MCP edits).
             guard file.date > item.updatedAt else { continue }
             var changed = false
@@ -516,8 +536,10 @@ enum MarkdownVault {
             if changed { result.updated.append(item) }
         }
 
-        // Known before, gone now: deleted by someone else.
-        result.deletedIDs = knownIDs.filter { !result.presentIDs.contains($0) && byID[$0] != nil }
+        // Known before, gone now: deleted by someone else (unless files are still downloading).
+        result.deletedIDs = result.pendingDownloads.isEmpty
+            ? knownIDs.filter { !result.presentIDs.contains($0) && byID[$0] != nil }
+            : []
         return result
     }
 }
