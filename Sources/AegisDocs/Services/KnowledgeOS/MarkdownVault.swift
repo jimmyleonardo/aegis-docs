@@ -324,9 +324,14 @@ enum MarkdownVault {
 
     // MARK: Export
 
-    /// Writes changed docs to the vault. Returns number of files written. Keeps a path map for renames.
+    /// Writes changed docs to the vault and returns the number of files written.
+    ///
+    /// - knownIDs: ids that were present in the vault at the last scan. If such a doc's file is now missing,
+    ///   someone else deleted it, so it is NOT re-created (the next import deletes it locally).
+    /// - Docs deleted locally have their files removed, unless that would remove a suspicious share of the vault
+    ///   (e.g. an empty library after a failed load), in which case no file is deleted.
     @discardableResult
-    static func export(items: [DocItem], to root: URL) -> Int {
+    static func export(items: [DocItem], to root: URL, knownIDs: Set<UUID> = []) -> Int {
         let fm = FileManager.default
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
         let mapURL = root.appendingPathComponent(".aegis/paths.json")
@@ -343,36 +348,107 @@ enum MarkdownVault {
             }
             used.insert(rel.lowercased())
             let key = item.id.uuidString
-            if let old = pathMap[key], old != rel {
+            let url = root.appendingPathComponent(rel)
+            if let old = pathMap[key] {
                 let oldURL = root.appendingPathComponent(old)
-                if fm.fileExists(atPath: oldURL.path) { try? fm.removeItem(at: oldURL) }
+                let oldExists = fm.fileExists(atPath: oldURL.path)
+                // Deleted elsewhere (shared vault): do not resurrect it.
+                if knownIDs.contains(item.id) && !oldExists && !fm.fileExists(atPath: url.path) { continue }
+                if old != rel && oldExists { try? fm.removeItem(at: oldURL) }
             }
             pathMap[key] = rel
-            let url = root.appendingPathComponent(rel)
             let content = render(item)
             if let existing = try? String(contentsOf: url, encoding: .utf8), existing == content { continue }
             try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if (try? content.write(to: url, atomically: true, encoding: .utf8)) != nil { written += 1 }
         }
+
+        // Propagate local deletions, with a safety brake.
+        let liveIDs = Set(items.map(\.id.uuidString))
+        let orphaned = pathMap.keys.filter { !liveIDs.contains($0) }
+        let isSuspicious = items.isEmpty || (pathMap.count >= 10 && Double(orphaned.count) / Double(pathMap.count) > 0.5)
+        if !isSuspicious {
+            for key in orphaned {
+                if let rel = pathMap[key] {
+                    let url = root.appendingPathComponent(rel)
+                    // Only delete a file that still belongs to that doc.
+                    if let text = try? String(contentsOf: url, encoding: .utf8), parse(text).meta["aegis_id"] == key {
+                        try? fm.removeItem(at: url)
+                    }
+                }
+                pathMap.removeValue(forKey: key)
+            }
+        }
         if let data = try? JSONEncoder().encode(pathMap) { try? data.write(to: mapURL, options: .atomic) }
+        ensureGitIgnore(root)
         return written
+    }
+
+    /// Keeps per-machine state out of git.
+    static func ensureGitIgnore(_ root: URL) {
+        let url = root.appendingPathComponent(".gitignore")
+        let wanted = [".aegis/", ".DS_Store"]
+        let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let missing = wanted.filter { !current.components(separatedBy: "\n").contains($0) }
+        guard !missing.isEmpty else { return }
+        let text = (current.isEmpty || current.hasSuffix("\n") ? current : current + "\n") + missing.joined(separator: "\n") + "\n"
+        try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 
     // MARK: Import
 
-    struct ImportResult {
-        var updated: [DocItem] = []
-        var created: [(item: DocItem, file: URL)] = []
+    struct Conflict {
+        let id: UUID
+        let file: URL
+        let title: String
+        let body: String
     }
 
-    /// Scans the vault for edited or new `.md` files.
-    static func scanForChanges(items: [DocItem], root: URL) -> ImportResult {
+    struct ImportResult {
+        var updated: [DocItem] = []
+        /// New docs. `removeFile` is true for plain Markdown files without an id: the caller saves the doc,
+        /// removes the file, and the next export writes it back with an id. Files that already carry an id
+        /// (created by a collaborator) stay where they are.
+        var created: [(item: DocItem, file: URL, removeFile: Bool)] = []
+        /// Docs that were in the vault at the last scan but whose file is gone (deleted by a collaborator).
+        var deletedIDs: [UUID] = []
+        /// Every doc id currently present in the vault.
+        var presentIDs: Set<UUID> = []
+        /// Duplicate files for the same doc (iCloud "Name 2.md", Dropbox "conflicted copy").
+        var conflicts: [Conflict] = []
+    }
+
+    private static func relativeFolder(of url: URL, root: URL) -> String? {
+        let parentPath = url.deletingLastPathComponent().standardizedFileURL.path
+        let rootPath = root.standardizedFileURL.path
+        guard parentPath != rootPath, parentPath.hasPrefix(rootPath) else { return nil }
+        return String(parentPath.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    private static func item(from parsed: ParsedFile, id: UUID, fallbackTitle: String, folder: String?) -> DocItem {
+        let iso = ISO8601DateFormatter()
+        let kind = parsed.meta["kind"].flatMap(DocItemKind.init(rawValue:)) ?? .note
+        let category = parsed.meta["category"].flatMap(DocCategory.init(rawValue:)) ?? .other
+        var item = DocItem(id: id, title: parsed.meta["title"] ?? fallbackTitle, subtitle: parsed.meta["subtitle"] ?? "",
+                           kind: kind, category: category, urlString: parsed.meta["url"], code: parsed.code ?? "",
+                           language: parsed.language, notesMarkdown: parsed.body, tags: parsed.tags, folderName: folder,
+                           docStatus: parsed.meta["status"].flatMap(DocPageStatus.init(rawValue:)),
+                           sourceFilePath: parsed.meta["source"], sourceGitCommit: parsed.meta["commit"])
+        if let c = parsed.meta["created"].flatMap(iso.date(from:)) { item.createdAt = c }
+        if let u = parsed.meta["updated"].flatMap(iso.date(from:)) { item.updatedAt = u }
+        return item
+    }
+
+    /// Scans the vault for edited, new, deleted and conflicting `.md` files.
+    static func scanForChanges(items: [DocItem], root: URL, knownIDs: Set<UUID> = []) -> ImportResult {
         let fm = FileManager.default
         var result = ImportResult()
         guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey],
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return result }
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
+        // Group files by doc id first so duplicates (sync conflicts) can be detected.
+        var filesByID: [UUID: [(url: URL, text: String, parsed: ParsedFile, date: Date)]] = [:]
         for case let url as URL in enumerator {
             // Work items are mirrored by WorkItemLogic and must never come back as docs.
             if url.lastPathComponent == workItemsFolder { enumerator.skipDescendants(); continue }
@@ -380,38 +456,68 @@ enum MarkdownVault {
                   let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let parsed = parse(text)
             if parsed.meta["aegis_work_item"] != nil { continue }
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
             if let idStr = parsed.meta["aegis_id"], let id = UUID(uuidString: idStr) {
-                guard var item = byID[id] else { continue }
-                // Only import when the file differs from what AegisDocs would write…
-                guard text != render(item) else { continue }
-                // …and was modified after the doc (a stale file must never overwrite newer in-app/MCP edits).
-                let fileDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                guard fileDate > item.updatedAt else { continue }
-                var changed = false
-                if parsed.body != item.notesMarkdown.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    item.notesMarkdown = parsed.body; changed = true
-                }
-                if let t = parsed.meta["title"], !t.isEmpty, t != item.title { item.title = t; changed = true }
-                if parsed.tags != item.tags { item.tags = parsed.tags; changed = true }
-                if let s = parsed.meta["status"], let st = DocPageStatus(rawValue: s), st != item.docStatus {
-                    item.docStatus = st; changed = true
-                }
-                if let code = parsed.code, code != item.code { item.code = code; changed = true }
-                if changed { result.updated.append(item) }
+                filesByID[id, default: []].append((url, text, parsed, date))
             } else {
-                // A brand-new file created in the vault (e.g. from Obsidian).
-                let title = parsed.meta["title"] ?? url.deletingPathExtension().lastPathComponent
-                let parentPath = url.deletingLastPathComponent().standardizedFileURL.path
-                let rootPath = root.standardizedFileURL.path
-                let folderName = parentPath == rootPath ? nil
-                    : String(parentPath.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                var item = DocItem(title: title, kind: .note, category: .other, notesMarkdown: parsed.body,
-                                   tags: parsed.tags, folderName: folderName)
-                if let s = parsed.meta["status"] { item.docStatus = DocPageStatus(rawValue: s) }
-                // The caller saves the item first, then removes this file so export rewrites it with an aegis_id.
-                result.created.append((item, url))
+                // A brand-new plain Markdown file (e.g. from Obsidian).
+                let item = DocItem(title: parsed.meta["title"] ?? url.deletingPathExtension().lastPathComponent,
+                                   kind: .note, category: .other, notesMarkdown: parsed.body, tags: parsed.tags,
+                                   folderName: relativeFolder(of: url, root: root),
+                                   docStatus: parsed.meta["status"].flatMap(DocPageStatus.init(rawValue:)))
+                result.created.append((item, url, true))
             }
         }
+
+        for (id, files) in filesByID {
+            result.presentIDs.insert(id)
+            var candidates = files
+            if candidates.count > 1, let current = byID[id] {
+                // Keep the file at the canonical path (or the newest); the others become conflicts to review.
+                let canonical = "\(folder(for: current))/\(fileName(for: current)).md".lowercased()
+                candidates.sort { a, b in
+                    let ac = a.url.path.lowercased().hasSuffix(canonical), bc = b.url.path.lowercased().hasSuffix(canonical)
+                    return ac != bc ? ac : a.date > b.date
+                }
+                for extra in candidates.dropFirst() where extra.parsed.body != candidates[0].parsed.body {
+                    result.conflicts.append(Conflict(id: id, file: extra.url, title: extra.parsed.meta["title"] ?? current.title, body: extra.parsed.body))
+                }
+                for extra in candidates.dropFirst() where extra.parsed.body == candidates[0].parsed.body {
+                    try? fm.removeItem(at: extra.url) // identical duplicate: just tidy up
+                }
+            }
+            let file = candidates[0]
+            let folderOnDisk = relativeFolder(of: file.url, root: root)
+
+            guard var item = byID[id] else {
+                // Created by a collaborator: adopt it with the same id.
+                result.created.append((item(from: file.parsed, id: id, fallbackTitle: file.url.deletingPathExtension().lastPathComponent,
+                                            folder: folderOnDisk), file.url, false))
+                continue
+            }
+            // Only import when the file differs from what AegisDocs would write…
+            guard file.text != render(item) else { continue }
+            // …and was modified after the doc (a stale file must never overwrite newer in-app/MCP edits).
+            guard file.date > item.updatedAt else { continue }
+            var changed = false
+            if file.parsed.body != item.notesMarkdown.trimmingCharacters(in: .whitespacesAndNewlines) {
+                item.notesMarkdown = file.parsed.body; changed = true
+            }
+            if let t = file.parsed.meta["title"], !t.isEmpty, t != item.title { item.title = t; changed = true }
+            if file.parsed.tags != item.tags { item.tags = file.parsed.tags; changed = true }
+            if let st = file.parsed.meta["status"].flatMap(DocPageStatus.init(rawValue:)), st != item.docStatus {
+                item.docStatus = st; changed = true
+            }
+            if let code = file.parsed.code, code != item.code { item.code = code; changed = true }
+            // A file moved to another folder (by a collaborator or in Finder) moves the doc.
+            if (folderOnDisk ?? "").lowercased() != folder(for: item).lowercased() {
+                item.folderName = folderOnDisk; changed = true
+            }
+            if changed { result.updated.append(item) }
+        }
+
+        // Known before, gone now: deleted by someone else.
+        result.deletedIDs = knownIDs.filter { !result.presentIDs.contains($0) && byID[$0] != nil }
         return result
     }
 }

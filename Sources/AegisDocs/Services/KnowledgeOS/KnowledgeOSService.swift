@@ -45,6 +45,18 @@ final class KnowledgeOS {
     var contextualRetrieval: Bool {
         didSet { defaults.set(contextualRetrieval, forKey: "KOS.contextual") }
     }
+    var collabMode: CollaborationMode {
+        didSet { defaults.set(collabMode.rawValue, forKey: "KOS.collabMode") }
+    }
+    var gitRemoteURL: String {
+        didSet { defaults.set(gitRemoteURL, forKey: "KOS.gitRemote") }
+    }
+    var autoSync: Bool {
+        didSet { defaults.set(autoSync, forKey: "KOS.autoSync") }
+    }
+    var authorName: String {
+        didSet { defaults.set(authorName, forKey: "KOS.authorName") }
+    }
     /// Also index source code of repositories mapped in Architecture.
     var indexCode: Bool {
         didSet { defaults.set(indexCode, forKey: "KOS.indexCode") }
@@ -78,6 +90,13 @@ final class KnowledgeOS {
     // Telemetry
     var telemetry: [TelemetryEvent] = []
 
+    // Collaboration
+    var isSyncing = false
+    var lastSyncAt: Date?
+    var syncStatus: String = ""
+    var syncFailed = false
+    var syncTask: Task<Void, Never>?
+
     var pendingProposals: [HealProposal] { proposals.filter { $0.status == .pending } }
 
     var healthScore: Int {
@@ -86,7 +105,7 @@ final class KnowledgeOS {
         let weighted = pendingProposals.reduce(0.0) { acc, p in
             switch p.kind {
             case .brokenLink, .drift: return acc + 1.0
-            case .duplicate, .external: return acc + 0.7
+            case .duplicate, .external, .conflict: return acc + 0.7
             case .stale: return acc + 0.4
             case .unlinkedMention, .learnedLink: return acc + 0.15
             }
@@ -125,6 +144,10 @@ final class KnowledgeOS {
         retrievalConfig = (d.data(forKey: "KOS.retrievalConfig")).flatMap { try? JSONDecoder().decode(RetrievalConfig.self, from: $0) } ?? .production
         contextualRetrieval = d.object(forKey: "KOS.contextual") as? Bool ?? true
         indexCode = d.bool(forKey: "KOS.indexCode")
+        collabMode = CollaborationMode(rawValue: d.string(forKey: "KOS.collabMode") ?? "") ?? .off
+        gitRemoteURL = d.string(forKey: "KOS.gitRemote") ?? ""
+        autoSync = d.object(forKey: "KOS.autoSync") as? Bool ?? true
+        authorName = d.string(forKey: "KOS.authorName") ?? NSFullUserName()
     }
 
     // MARK: Paths
@@ -151,6 +174,7 @@ final class KnowledgeOS {
         loadActivity()
         loadIndex()
         loadEngineeringState()
+        startSyncLoop()
         schedulerTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
             while !Task.isCancelled {
@@ -184,27 +208,87 @@ final class KnowledgeOS {
     }
 
     func exportVaultNow() {
-        guard vaultEnabled, let store, let root = vaultURL else { return }
+        guard vaultEnabled, let store, !store.libraryLoadFailed, let root = vaultURL else { return }
         let items = store.items
+        let known = knownVaultIDs
         Task.detached(priority: .utility) {
-            MarkdownVault.export(items: items, to: root)
+            MarkdownVault.export(items: items, to: root, knownIDs: known)
         }
     }
 
-    func importFromVault() {
-        guard vaultEnabled, let store, let root = vaultURL,
-              FileManager.default.fileExists(atPath: root.path) else { return }
-        let result = MarkdownVault.scanForChanges(items: store.items, root: root)
+    /// Synchronous export used by sync flows, so files are on disk before committing.
+    func exportVaultBlocking() {
+        guard vaultEnabled, let store, !store.libraryLoadFailed, let root = vaultURL else { return }
+        MarkdownVault.export(items: store.items, to: root, knownIDs: knownVaultIDs)
+    }
+
+    // MARK: Known vault ids (per machine, never synced)
+
+    private var knownIDsURL: URL? {
+        guard let store, let root = vaultURL else { return nil }
+        return store.localAppSupportDir.appendingPathComponent("vault_state_\(MarkdownText.sha(root.standardizedFileURL.path)).json")
+    }
+
+    var knownVaultIDs: Set<UUID> {
+        guard let url = knownIDsURL, let data = try? Data(contentsOf: url),
+              let list = try? JSONDecoder().decode([UUID].self, from: data) else { return [] }
+        return Set(list)
+    }
+
+    private func saveKnownVaultIDs(_ ids: Set<UUID>) {
+        guard let url = knownIDsURL, let data = try? JSONEncoder().encode(Array(ids)) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// Pulls edits, new docs, deletions and conflicts from the vault (local edits, Obsidian, or collaborators).
+    @discardableResult
+    func importFromVault() -> Int {
+        guard vaultEnabled, let store, !store.libraryLoadFailed, let root = vaultURL,
+              FileManager.default.fileExists(atPath: root.path) else { return 0 }
+        let known = knownVaultIDs
+        let result = MarkdownVault.scanForChanges(items: store.items, root: root, knownIDs: known)
         for item in result.updated { store.update(item) }
         for created in result.created {
             store.add(created.item, openImmediately: false)
-            try? FileManager.default.removeItem(at: created.file)
+            if created.removeFile { try? FileManager.default.removeItem(at: created.file) }
         }
-        let n = result.updated.count + result.created.count
+
+        // Deletions by collaborators, with a brake: a vault that suddenly lost most files is more likely
+        // unavailable (unmounted, not yet downloaded) than intentionally emptied.
+        var deleted = 0
+        let massDeletion = known.count >= 6 && Double(result.deletedIDs.count) / Double(known.count) > 0.5
+        if massDeletion {
+            log("exclamationmark.triangle", "vault", "Skipped \(result.deletedIDs.count) deletions: most vault files are missing. Is the shared folder available?")
+        } else {
+            for id in result.deletedIDs {
+                if let item = store.items.first(where: { $0.id == id }) { store.delete(item); deleted += 1 }
+            }
+        }
+
+        // Duplicate files for one doc become reviewable conflicts; the duplicate file is then removed.
+        for c in result.conflicts {
+            guard let current = store.items.first(where: { $0.id == c.id }) else { continue }
+            proposals.append(HealProposal(
+                kind: .conflict, strategy: .replaceAll, docID: c.id, docTitle: current.title,
+                summary: "Two versions of \"\(current.title)\"",
+                detail: "The same doc was edited in two places (\(c.file.lastPathComponent)). Apply to use the other version; Dismiss keeps yours. Both stay in version history.",
+                before: current.notesMarkdown, after: c.body, confidence: 0.5, isSafe: false, source: "sync"))
+            try? FileManager.default.removeItem(at: c.file)
+        }
+        if !result.conflicts.isEmpty { trimAndSaveQueue() }
+
+        saveKnownVaultIDs(result.presentIDs.union(result.created.map(\.item.id)))
+        let n = result.updated.count + result.created.count + deleted + result.conflicts.count
         if n > 0 {
-            log("square.and.arrow.down", "vault", "Imported \(result.updated.count) edited and \(result.created.count) new Markdown files from the vault")
+            var parts: [String] = []
+            if !result.updated.isEmpty { parts.append("\(result.updated.count) edited") }
+            if !result.created.isEmpty { parts.append("\(result.created.count) new") }
+            if deleted > 0 { parts.append("\(deleted) deleted") }
+            if !result.conflicts.isEmpty { parts.append("\(result.conflicts.count) conflict\(result.conflicts.count == 1 ? "" : "s")") }
+            log("square.and.arrow.down", "vault", "From the vault: " + parts.joined(separator: ", "))
             exportVaultNow()
         }
+        return n
     }
 
     func revealVault() {
@@ -503,7 +587,7 @@ final class KnowledgeOS {
         queueFileModDate = mod
     }
 
-    private func trimAndSaveQueue() {
+    func trimAndSaveQueue() {
         let pending = proposals.filter { $0.status == .pending }
         let resolved = proposals.filter { $0.status != .pending }.sorted { ($0.resolvedAt ?? .distantPast) > ($1.resolvedAt ?? .distantPast) }
         proposals = pending + Array(resolved.prefix(400))

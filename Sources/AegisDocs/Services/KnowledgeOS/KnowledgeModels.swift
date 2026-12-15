@@ -26,6 +26,7 @@ enum HealKind: String, Codable, CaseIterable, Identifiable {
     case drift
     case stale
     case external
+    case conflict
 
     var id: String { rawValue }
 
@@ -38,6 +39,7 @@ enum HealKind: String, Codable, CaseIterable, Identifiable {
         case .drift: return "Code drift"
         case .stale: return "Stale"
         case .external: return "Reported by AI"
+        case .conflict: return "Sync conflict"
         }
     }
 
@@ -50,6 +52,7 @@ enum HealKind: String, Codable, CaseIterable, Identifiable {
         case .drift: return "arrow.triangle.branch"
         case .stale: return "clock.badge.exclamationmark"
         case .external: return "cpu"
+        case .conflict: return "arrow.triangle.2.circlepath"
         }
     }
 
@@ -62,6 +65,7 @@ enum HealKind: String, Codable, CaseIterable, Identifiable {
         case .drift: return .orange
         case .stale: return .yellow
         case .external: return .teal
+        case .conflict: return .pink
         }
     }
 }
@@ -107,7 +111,7 @@ struct HealProposal: Identifiable, Codable, Hashable {
     var dedupeKey: String {
         let base = "\(kind.rawValue)|\(docID?.uuidString ?? "-")|\(otherDocID?.uuidString ?? "-")"
         switch kind {
-        case .drift, .stale, .duplicate, .external:
+        case .drift, .stale, .duplicate, .external, .conflict:
             // Content of these proposals changes over time (AI rewrites, new commits); identity is the doc.
             return base
         case .brokenLink, .unlinkedMention, .learnedLink:

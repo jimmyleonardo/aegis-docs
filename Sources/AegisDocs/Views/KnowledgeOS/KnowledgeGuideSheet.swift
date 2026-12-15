@@ -58,6 +58,11 @@ struct KnowledgeGuideSheet: View {
                 Step(title: "Usage", detail: "How many searches, AI calls, tokens and agent tool calls were used."),
                 Step(title: "Healing", detail: "What share of suggested fixes you accepted, per type.")
             ]),
+            Section(icon: "person.2", title: "Team (no server)", summary: "Share the library through git or a shared folder. Settings under ⚙︎ on Home → Collaboration.", space: nil, steps: [
+                Step(title: "Git", detail: "Create an empty private repo on GitHub/GitLab, choose Git and paste its URL. Teammates use the same URL. Syncs every minute."),
+                Step(title: "Shared folder", detail: "Share a folder via iCloud Drive, Dropbox or Google Drive, choose Shared folder and pick it."),
+                Step(title: "Conflicts", detail: "If two people edit the same doc, yours stays and theirs appears in the Heal Queue as a diff. Nobody is overwritten.")
+            ]),
             Section(icon: "lock.shield", title: "Privacy", summary: "Settings under ⚙︎ on Home.", space: nil, steps: [
                 Step(title: "Local-only", detail: "Nothing is sent to hosted AI. Uses Apple embeddings and Ollama."),
                 Step(title: "Redact secrets", detail: "API keys, tokens, passwords and emails are redacted before anything is sent to hosted AI.")

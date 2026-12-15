@@ -27,7 +27,9 @@ _Last updated: 2026-12-15_
 | RAG evals | ✅ Done | Hit@1, Recall@5, MRR, latency, misses; built-in reproducible set; LLM-as-judge |
 | Observability | ✅ Done | `telemetry.jsonl` shared by app + MCP; Insights → Usage |
 | Guardrails | ✅ Done | Secret/PII redaction, local-only mode |
-| Tests + CI | ✅ Done | 38 tests; GitHub Actions publishes the eval table |
+| Tests + CI | ✅ Done | 51 tests; GitHub Actions publishes the eval table |
+| Folders | ✅ Done | Nested sub-folders, rename, drag & drop; mirrored as directories |
+| Team collaboration (serverless) | ✅ Done | Git sync (commit/merge/push, conflicts → Heal Queue) or shared folder; deletion sync with safety brake |
 | Data-safety fix | ✅ Done | Unreadable `library.json` is backed up, never overwritten |
 
 ---
@@ -51,7 +53,8 @@ Vault, RAG index, Ask Library, heal engine, databases, architecture map, MCP kno
 - [ ] Incremental index updates on save (currently on the 10-minute tick / manual)
 - [ ] Chunk-level citations in the editor (jump to the exact heading)
 - [ ] Drift detection per symbol (function signature changed) instead of per file
-- [ ] Two-way sync for Work Items from the vault (currently export-only)
+- [ ] Share Work Items between teammates (currently each machine keeps its own; docs are shared)
+- [ ] Show "last edited by" per doc from git history
 - [ ] Real token usage from provider responses instead of estimates; cost per provider
 
 ### M4: Portfolio polish (next)

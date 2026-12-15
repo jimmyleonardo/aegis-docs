@@ -20,6 +20,25 @@ AegisDocs is the **source of truth** for your docs, tasks and AI agents. The sam
 | **Databases** | Notion-style table / board | Change status in the Status column, or drag cards in Board mode. |
 | **Insights** | Measure quality | *RAG Evals*: higher MRR = better search, then *Use best configuration*. *Usage*: AI calls and tokens. *Healing*: share of fixes you accepted. |
 
+## Working with a team (no server needed)
+Open ⚙︎ on Home → **Collaboration** and pick one:
+
+**Git (recommended for developers)**
+1. Create an empty **private** repo on GitHub or GitLab.
+2. In AegisDocs choose *Git*, enter your name and paste the repo URL. AegisDocs turns the vault into a git repo and pushes it.
+3. Teammates do the same with the same URL; they receive everything.
+4. AegisDocs commits, pulls and pushes every minute (or click the sync button on Home).
+
+It uses your existing git login (SSH key or credential helper). Full history of who changed what.
+
+**Shared folder (easiest)**
+1. Share a folder with your team in iCloud Drive (*Share Folder*), Dropbox or Google Drive.
+2. In AegisDocs choose *Shared folder* → *Choose shared folder…* and pick it. Everyone does the same.
+
+**What happens when two people edit the same doc?** Nobody is overwritten. Your version stays, and the other version shows up in the **Heal Queue** as *Sync conflict* with a diff: *Apply* switches to theirs, *Dismiss* keeps yours.
+
+**Deletions** sync too. As a safety brake, if most files suddenly disappear (e.g. the shared folder is offline), AegisDocs skips the deletions and tells you.
+
 ## Privacy (⚙︎ on Home)
 - **Local-only**: nothing is sent to hosted AI (Apple embeddings + Ollama).
 - **Redact secrets**: API keys, tokens, passwords and emails are redacted before anything is sent to hosted AI.
@@ -37,3 +56,4 @@ AegisDocs is the **source of truth** for your docs, tasks and AI agents. The sam
 - **Ask Library doesn't write answers?** Choose an AI provider (step 2). Without one, it shows the most relevant passages instead.
 - **Are automatic fixes safe?** *Review* mode changes nothing without your approval, and every change can be undone.
 - **Where are my files?** ⚙︎ on Home → *Markdown vault → Show in Finder*.
+- **Can my team use it?** Yes, without a server: see *Working with a team* above.

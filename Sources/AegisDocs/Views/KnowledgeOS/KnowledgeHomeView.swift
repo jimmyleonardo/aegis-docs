@@ -50,6 +50,16 @@ struct KnowledgeHomeView: View {
                     subtitle: "Library health \(kos.healthScore)% · \(kos.pendingProposals.count) fix\(kos.pendingProposals.count == 1 ? "" : "es") waiting · \(kos.healMode.rawValue) mode"
                 ) {
                     HStack(spacing: 8) {
+                        if kos.collabMode != .off {
+                            Button {
+                                Task { await kos.syncNow() }
+                            } label: {
+                                Label(kos.syncDescription, systemImage: kos.syncFailed ? "exclamationmark.icloud" : "person.2")
+                                    .foregroundStyle(kos.syncFailed ? Color.red : Color.primary)
+                            }
+                            .disabled(kos.isSyncing)
+                            .help("Shared library · click to sync now")
+                        }
                         Button {
                             isShowingGuide = true
                         } label: {
@@ -193,6 +203,7 @@ struct KnowledgeHomeView: View {
         case .duplicate: return 3
         case .stale: return 2
         case .unlinkedMention, .learnedLink: return 1
+        case .conflict: return 7
         }
     }
 
@@ -311,6 +322,41 @@ struct KnowledgeSettingsSheet: View {
                     .pickerStyle(.segmented)
                     Text(kos.healMode.explanation).font(.caption).foregroundStyle(.secondary)
                 }
+                Section("Collaboration (no server needed)") {
+                    Picker("Share library", selection: Binding(get: { kos.collabMode }, set: { newMode in
+                        if newMode == .off { kos.collabMode = .off } else { Task { await kos.enableCollaboration(newMode) } }
+                    })) {
+                        ForEach(CollaborationMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Text(kos.collabMode.explanation).font(.caption).foregroundStyle(.secondary)
+                    if kos.collabMode != .off {
+                        TextField("Your name (shown in sync history)", text: $kos.authorName)
+                    }
+                    if kos.collabMode == .git {
+                        TextField("Remote URL (e.g. git@github.com:team/knowledge.git)", text: $kos.gitRemoteURL)
+                            .onSubmit { Task { await kos.enableCollaboration(.git) } }
+                        Text("Create an empty private repo on GitHub/GitLab and paste its URL. Teammates use the same URL. Uses your existing git login (SSH key or credential helper).")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if kos.collabMode == .sharedFolder {
+                        LabeledContent("Shared folder") {
+                            Text(kos.vaultURL?.path ?? "—").font(.caption).lineLimit(2).textSelection(.enabled)
+                        }
+                        Button("Choose shared folder…") { kos.chooseVaultFolder(); Task { await kos.syncNow() } }
+                        Text("Share this folder with your team in iCloud Drive (Share Folder), Dropbox or Google Drive. Everyone points AegisDocs at it.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if kos.collabMode != .off {
+                        Toggle("Sync automatically every minute", isOn: $kos.autoSync)
+                        HStack {
+                            Button(kos.isSyncing ? "Syncing…" : "Sync now") { Task { await kos.syncNow() } }
+                                .disabled(kos.isSyncing)
+                            Text(kos.syncDescription).font(.caption).foregroundStyle(kos.syncFailed ? .red : .secondary).lineLimit(2)
+                        }
+                        Text("Conflicts never overwrite anyone: your version stays, the other version appears in the Heal Queue as a diff.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Section("Privacy & guardrails") {
                     Toggle("Local-only mode (block hosted models)", isOn: $kos.localOnly)
                     Toggle("Redact secrets & emails before sending to hosted models", isOn: $kos.redactSecrets)
@@ -373,7 +419,7 @@ struct KnowledgeSettingsSheet: View {
             }
             .formStyle(.grouped)
         }
-        .frame(width: 520, height: 600)
+        .frame(width: 540, height: 680)
         .onAppear {
             if kos.embeddingProvider == .voyage { apiKey = EmbeddingKeychain.load(for: .voyage) }
         }

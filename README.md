@@ -6,7 +6,7 @@
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue)
 ![Swift 6](https://img.shields.io/badge/Swift-6.0-orange)
 ![MCP Ready](https://img.shields.io/badge/MCP-49%20Tools-purple)
-![Tests](https://img.shields.io/badge/tests-38%20passing-green)
+![Tests](https://img.shields.io/badge/tests-51%20passing-green)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
 ![AegisDocs Main Interface](docs/screenshots/aegisdocs-main.png)
@@ -45,6 +45,7 @@ AegisDocs treats documentation as a **living system** with one job: to be the so
 | **Selectable embeddings**: on-device (Apple), Ollama, OpenAI, Voyage | Free and private by default; higher quality when allowed | Index is rebuilt when the provider changes (unchanged chunks are reused via content hashes) |
 | **Contextual chunks** (doc title + summary + section prepended) | Chunks stay meaningful out of context | Slightly larger embedding inputs |
 | **Auto vs Review healing** with **adaptive thresholds** | Safe fixes happen without you; your dismissals raise the bar per fix type | Content rewrites always wait for a human |
+| **Serverless collaboration** (git or shared folder over the Markdown vault) | No backend to run or pay for; git gives history and review | Not real-time; concurrent edits to the same doc are resolved by review instead of live merging |
 | **Guardrails** before any hosted call | Secrets/PII redaction and a local-only switch | Redaction can hide a value the model needed |
 | **Knowledge layer, not an agent runner** | AegisDocs owns *what & why* (spec, context, lessons); agents own *doing* (code, test, build) | Execution lives in the IDE/agent of your choice |
 
@@ -78,6 +79,7 @@ What this shows: contextual chunks improve vector MRR by **+9%** (0.547 → 0.59
 - **Self-healing (Auto or Review)**: broken `[[links]]`, unlinked mentions, learned related links, duplicates (merge without deleting), stale pages and **code drift** with AI rewrites shown as diffs. Every fix goes through version history.
 - **Work Items**: Ideas, PRDs, Bugs and Tasks with acceptance criteria on a pipeline board (Inbox → Spec'd → Ready → Running → In Review → Done). AI drafts acceptance criteria, splits PRDs into tasks, and builds an **agent context pack** (spec + relevant knowledge + lessons + outdated-doc warnings). Agents claim Ready work and report progress and lessons through MCP.
 - **Insights**: **RAG Evals** (Hit@1, Recall@5, MRR, latency per configuration, misses, LLM-as-judge, "use best configuration"), **Usage** (searches with p50/p95 latency, LLM calls, estimated tokens, agent tool calls per day) and **Healing** (acceptance per fix type, adaptive auto-apply thresholds).
+- **Team collaboration without a server**: share the vault via **git** (AegisDocs commits, merges and pushes; GitHub/GitLab only stores it) or a **shared folder** (iCloud Drive, Dropbox, Google Drive). Concurrent edits never overwrite anyone: your version stays and theirs becomes a reviewable *Sync conflict* diff. Deletions sync with a mass-deletion safety brake.
 - **Guardrails**: secret/PII redaction before hosted calls (API keys, tokens, private keys, passwords, emails) and a **local-only** mode.
 - **Databases**: Notion-style Table and Board views over docs and tasks.
 - **Architecture**: Archify-style living map of any repo (modules, dependencies, cycles, hotspots) linked to docs, with drift markers, coverage, module docs, latest-commit walkthroughs and interactive HTML export.
@@ -305,7 +307,7 @@ Knowledge OS files in that folder: `Vault/` (Markdown mirror), `knowledge_index.
 
 ```bash
 swift build          # app + MCP server
-swift test           # 38 tests, prints the retrieval eval table
+swift test           # 51 tests, prints the retrieval eval table
 ./scripts/package_dmg.sh   # signed + notarized DMG
 ```
 
