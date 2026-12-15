@@ -8,6 +8,8 @@ import WebKit
 @MainActor
 final class DocStore {
     var items: [DocItem] = []
+    /// True when library.json exists but could not be read; saving is blocked to avoid wiping it.
+    var libraryLoadFailed: Bool = false
     var learningPaths: [LearningPath] = []
     var localFolders: [LocalDocFolder] = []
     var localFiles: [LocalDocFile] = []
@@ -242,6 +244,7 @@ final class DocStore {
             lastLibraryModDate = mod
             if let data = try? Data(contentsOf: libraryFileURL),
                let decoded = try? decoder.decode([DocItem].self, from: data) {
+                libraryLoadFailed = false
                 items = decoded.map { item in
                     var copy = item
                     copy.hasOfflineArchive = fileManager.fileExists(atPath: offlineArchiveURL(for: item.id).path)
@@ -515,6 +518,16 @@ final class DocStore {
                 return copy
             }
             lastLibraryModDate = fileModDate(libraryFileURL)
+            libraryLoadFailed = false
+        } else if fileManager.fileExists(atPath: libraryFileURL.path) {
+            // The file exists but could not be read or decoded (permissions, iCloud not downloaded, corruption).
+            // Never overwrite it with an empty library: keep a backup and block saving until it loads.
+            items = []
+            libraryLoadFailed = true
+            let backup = libraryFileURL.deletingLastPathComponent()
+                .appendingPathComponent("library.unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? fileManager.copyItem(at: libraryFileURL, to: backup)
+            showToast("Could not read your library file. Saving is paused so nothing is overwritten.")
         } else {
             items = []
             save()
@@ -522,10 +535,15 @@ final class DocStore {
     }
 
     func save() {
+        guard !libraryLoadFailed else {
+            showToast("Library was not loaded correctly; changes are not saved to protect your data.")
+            return
+        }
         do {
             let data = try encoder.encode(items)
             try data.write(to: libraryFileURL, options: .atomic)
             lastLibraryModDate = fileModDate(libraryFileURL)
+            KnowledgeOS.shared.scheduleVaultExport()
         } catch {
             showToast("Failed to save library: \(error.localizedDescription)")
         }

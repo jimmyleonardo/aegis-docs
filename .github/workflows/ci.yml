@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show toolchain
+        run: swift --version
+      - name: Build (app + MCP server)
+        run: swift build
+      - name: Unit tests + retrieval eval on the built-in sample
+        run: swift test 2>&1 | tee test-output.txt
+      - name: Publish eval results to the job summary
+        if: always()
+        run: |
+          {
+            echo "## Retrieval eval (built-in sample, on-device embeddings)"
+            echo '```'
+            sed -n '/EVAL RESULTS:/,/^$/p' test-output.txt | head -20
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

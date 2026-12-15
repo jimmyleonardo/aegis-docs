@@ -28,6 +28,11 @@ let package = Package(
         .executableTarget(
             name: "AegisDocsMCP",
             path: "Sources/AegisDocsMCP"
+        ),
+        .testTarget(
+            name: "AegisDocsTests",
+            dependencies: ["AegisDocs"],
+            path: "Tests/AegisDocsTests"
         )
     ],
     swiftLanguageModes: [.v5]

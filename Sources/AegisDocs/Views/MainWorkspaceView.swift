@@ -1,16 +1,30 @@
 import SwiftUI
 
 enum WorkspaceSpace: String, CaseIterable, Identifiable {
+    case home = "Home"
+    case ask = "Ask Library"
     case library = "Library"
+    case workItems = "Work Items"
+    case databases = "Databases"
     case planner = "Tasks & Calendar"
+    case architecture = "Architecture"
     case graph = "Graph"
     case blueprints = "Blueprints"
     case canvas = "Canvas"
+    case heal = "Heal Queue"
+    case insights = "Insights"
 
     var id: String { rawValue }
 
     var icon: String {
         switch self {
+        case .home: return "house"
+        case .ask: return "sparkles"
+        case .databases: return "tablecells"
+        case .architecture: return "point.3.filled.connected.trianglepath.dotted"
+        case .heal: return "cross.case"
+        case .workItems: return "tray.full"
+        case .insights: return "chart.xyaxis.line"
         case .library: return "doc.text"
         case .planner: return "calendar"
         case .graph: return "point.3.connected.trianglepath.dotted"
@@ -36,7 +50,7 @@ struct MainWorkspaceView: View {
     @Environment(DocStore.self) private var store
     @FocusState private var isSearchFocused: Bool
 
-    @State private var selectedSpace: WorkspaceSpace = .library
+    @State private var selectedSpace: WorkspaceSpace = .home
     @State private var libraryFilter: LibraryCategoryFilter = .all
     @State private var selectedFolderName: String? = nil
     @State private var isCreatingFolder: Bool = false
@@ -138,6 +152,7 @@ struct MainWorkspaceView: View {
         .animation(.snappy(duration: 0.22, extraBounce: 0), value: isAILibrarianVisible)
         .onAppear {
             autoPilotOrbs.startScheduler(store: store)
+            KnowledgeOS.shared.start(store: store)
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -473,7 +488,7 @@ struct MainWorkspaceView: View {
                         let mods = WorkspaceModulesManager.shared
                         let visibleSpaces = WorkspaceSpace.allCases.filter { sp in
                             switch sp {
-                            case .library: return true
+                            case .library, .home, .ask, .databases, .architecture, .heal, .workItems, .insights: return true
                             case .planner: return mods.showPlanner
                             case .graph: return mods.showGraph
                             case .blueprints: return mods.showBlueprints
@@ -509,6 +524,13 @@ struct MainWorkspaceView: View {
                                         Text("\(store.items.count)")
                                             .font(.system(size: 11, design: .monospaced))
                                             .foregroundStyle(.tertiary)
+                                    } else if space == .heal && !KnowledgeOS.shared.pendingProposals.isEmpty {
+                                        Text("\(KnowledgeOS.shared.pendingProposals.count)")
+                                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(Color.orange))
                                     } else if space == .blueprints && !store.blueprints.isEmpty {
                                         Text("\(store.blueprints.count)")
                                             .font(.system(size: 11, design: .monospaced))
@@ -841,6 +863,20 @@ struct MainWorkspaceView: View {
     @ViewBuilder
     private var mainSpaceBody: some View {
         switch selectedSpace {
+        case .home:
+            KnowledgeHomeView(onOpenDoc: openDocFromKnowledgeOS, onNavigate: { selectedSpace = $0 })
+        case .ask:
+            AskLibraryView(onOpenDoc: openDocFromKnowledgeOS)
+        case .databases:
+            KnowledgeDatabaseView(onOpenDoc: openDocFromKnowledgeOS)
+        case .architecture:
+            ArchitectureMapView(onOpenDoc: openDocFromKnowledgeOS)
+        case .heal:
+            HealQueueView(onOpenDoc: openDocFromKnowledgeOS)
+        case .workItems:
+            WorkItemsView(onOpenDoc: openDocFromKnowledgeOS)
+        case .insights:
+            InsightsView()
         case .planner:
             PlannerView { doc in
                 selectedSpace = .library
@@ -1904,6 +1940,13 @@ struct MainWorkspaceView: View {
             }
         case .canvas:
             SpatialCanvasView()
+        }
+    }
+
+    private func openDocFromKnowledgeOS(_ doc: DocItem) {
+        selectedSpace = .library
+        if let fresh = store.items.first(where: { $0.id == doc.id }) {
+            store.openInTab(fresh)
         }
     }
 

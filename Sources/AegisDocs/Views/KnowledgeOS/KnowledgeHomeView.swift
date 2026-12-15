@@ -1,0 +1,340 @@
+import SwiftUI
+
+struct KnowledgeHomeView: View {
+    @Environment(DocStore.self) private var store
+    @Bindable private var kos = KnowledgeOS.shared
+    var onOpenDoc: (DocItem) -> Void
+    var onNavigate: (WorkspaceSpace) -> Void
+
+    @State private var isShowingSettings = false
+
+    private var greeting: String {
+        let h = Calendar.current.component(.hour, from: Date())
+        switch h {
+        case 5..<11: return "Good morning"
+        case 11..<15: return "Good afternoon"
+        case 15..<19: return "Good evening"
+        default: return "Working late"
+        }
+    }
+
+    private var driftCount: Int { kos.pendingProposals.filter { $0.kind == .drift }.count }
+
+    private var openTasks: [AegisTask] {
+        store.tasks.filter { !$0.isDone }
+            .sorted { a, b in
+                let da = a.dueDate ?? .distantFuture, db = b.dueDate ?? .distantFuture
+                if da != db { return da < db }
+                return (a.priority == .high ? 0 : 1) < (b.priority == .high ? 0 : 1)
+            }
+    }
+
+    private var recentDocs: [DocItem] {
+        Array(store.items.sorted { $0.updatedAt > $1.updatedAt }.prefix(6))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                KOSScreenHeader(
+                    title: greeting,
+                    subtitle: "Library health \(kos.healthScore)% · \(kos.pendingProposals.count) fix\(kos.pendingProposals.count == 1 ? "" : "es") waiting · \(kos.healMode.rawValue) mode"
+                ) {
+                    HStack(spacing: 8) {
+                        HealModePicker()
+                        Button {
+                            Task { await kos.tick() }
+                        } label: {
+                            Label(kos.isScanning || kos.isIndexing ? "Working…" : "Heal now", systemImage: "wand.and.stars")
+                        }
+                        .disabled(kos.isScanning || kos.isIndexing)
+                        Button {
+                            isShowingSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .help("Knowledge OS settings")
+                    }
+                    .controlSize(.regular)
+                }
+
+                askBar
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
+                    KOSStatTile(title: "Health", value: "\(kos.healthScore)%",
+                                caption: kos.lastScanAt.map { "Checked \($0.kosRelative)" } ?? "Not checked yet",
+                                icon: "heart.text.square", tint: kos.healthScore >= 80 ? .green : .orange,
+                                progress: Double(kos.healthScore) / 100)
+                    KOSStatTile(title: "Docs", value: "\(store.items.count)",
+                                caption: "\(store.localFiles.count) linked files", icon: "doc.text")
+                    KOSStatTile(title: "Code drift", value: "\(driftCount)",
+                                caption: driftCount == 0 ? "Docs match the code" : "Docs older than code",
+                                icon: "arrow.triangle.branch", tint: driftCount == 0 ? .green : .orange)
+                    KOSStatTile(title: "RAG index", value: "\(kos.index?.chunks.count ?? 0)",
+                                caption: kos.isIndexing ? "Indexing…" : (kos.index.map { "chunks · \($0.builtAt.kosRelative)" } ?? "Not built yet"),
+                                icon: "cylinder.split.1x2", tint: .blue,
+                                progress: kos.isIndexing ? kos.indexProgress : nil)
+                }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        attentionCard
+                        tasksCard
+                    }
+                    VStack(spacing: 12) {
+                        attentionCard
+                        tasksCard
+                    }
+                }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        recentCard
+                        activityCard
+                    }
+                    VStack(spacing: 12) {
+                        recentCard
+                        activityCard
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 1100, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .sheet(isPresented: $isShowingSettings) {
+            KnowledgeSettingsSheet()
+        }
+    }
+
+    // MARK: Cards
+
+    private var askBar: some View {
+        Button {
+            onNavigate(.ask)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles").foregroundStyle(AegisDS.accent)
+                Text("Ask your library anything…").foregroundStyle(.secondary)
+                Spacer()
+                KOSPill(text: "RAG", tint: AegisDS.accent)
+            }
+            .font(.system(size: 14))
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AegisDS.accent.opacity(0.25)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var attentionCard: some View {
+        KOSCard {
+            VStack(alignment: .leading, spacing: 10) {
+                KOSSectionHeader(title: "Needs attention", icon: "cross.case",
+                                 trailing: AnyView(Button("Open queue") { onNavigate(.heal) }.buttonStyle(.link).font(.system(size: 12))))
+                let list = Array(kos.pendingProposals.sorted { priority($0) > priority($1) }.prefix(6))
+                if list.isEmpty {
+                    Label("Everything looks healthy", systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.green).font(.callout).padding(.vertical, 6)
+                } else {
+                    ForEach(list) { p in
+                        Button { onNavigate(.heal) } label: {
+                            HStack(spacing: 8) {
+                                KOSPill(text: p.kind.label, tint: p.kind.tint, icon: p.kind.icon)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(p.docTitle).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                                    Text(p.summary).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if p.id != list.last?.id { Divider().opacity(0.5) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func priority(_ p: HealProposal) -> Int {
+        switch p.kind {
+        case .drift: return 6
+        case .brokenLink: return 5
+        case .external: return 4
+        case .duplicate: return 3
+        case .stale: return 2
+        case .unlinkedMention, .learnedLink: return 1
+        }
+    }
+
+    private var tasksCard: some View {
+        KOSCard {
+            VStack(alignment: .leading, spacing: 10) {
+                KOSSectionHeader(title: "Open tasks", icon: "checklist",
+                                 trailing: AnyView(Button("All tasks") { onNavigate(.databases) }.buttonStyle(.link).font(.system(size: 12))))
+                if openTasks.isEmpty {
+                    Text("No open tasks.").font(.callout).foregroundStyle(.secondary).padding(.vertical, 6)
+                } else {
+                    ForEach(openTasks.prefix(6)) { task in
+                        HStack(spacing: 8) {
+                            Button {
+                                withAnimation { store.toggleTaskDone(task.id) }
+                            } label: {
+                                Image(systemName: "circle").foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            Text(task.title).font(.system(size: 12.5)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            if let due = task.dueDate {
+                                Text(due, format: .dateTime.day().month(.abbreviated))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(due < Date() ? .red : .secondary)
+                            }
+                            KOSPill(text: task.priority.rawValue, tint: task.priority.color)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var recentCard: some View {
+        KOSCard {
+            VStack(alignment: .leading, spacing: 8) {
+                KOSSectionHeader(title: "Recently updated", icon: "clock")
+                if recentDocs.isEmpty {
+                    Text("No docs yet.").font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(recentDocs) { doc in
+                    Button { onOpenDoc(doc) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: doc.kind.systemImage).foregroundStyle(doc.kind.badgeColor).frame(width: 16)
+                            Text(doc.title).font(.system(size: 12.5)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            if let s = doc.docStatus { KOSPill(text: s.rawValue, tint: s.color) }
+                            Text(doc.updatedAt.kosRelative).font(.system(size: 11)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var activityCard: some View {
+        KOSCard {
+            VStack(alignment: .leading, spacing: 8) {
+                KOSSectionHeader(title: "Library activity", icon: "waveform.path.ecg")
+                if kos.activity.isEmpty {
+                    Text("Self-healing activity will appear here.").font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(kos.activity.prefix(7)) { a in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: a.icon).font(.system(size: 11)).foregroundStyle(AegisDS.accent).frame(width: 16)
+                        Text(a.text).font(.system(size: 12)).lineLimit(2)
+                        Spacer(minLength: 4)
+                        Text(a.date.kosRelative).font(.system(size: 11)).foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Settings
+
+struct KnowledgeSettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable private var kos = KnowledgeOS.shared
+    @State private var apiKey: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Knowledge OS").font(.title2.bold())
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            .padding(20)
+            Divider()
+            Form {
+                Section("Self-healing") {
+                    Picker("Mode", selection: $kos.healMode) {
+                        ForEach(HealMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Text(kos.healMode.explanation).font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Privacy & guardrails") {
+                    Toggle("Local-only mode (block hosted models)", isOn: $kos.localOnly)
+                    Toggle("Redact secrets & emails before sending to hosted models", isOn: $kos.redactSecrets)
+                    Text("Local-only uses on-device embeddings and Ollama for chat. Redaction removes API keys, tokens, private keys, passwords and emails.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Retrieval") {
+                    Picker("Search mode", selection: $kos.retrievalConfig.mode) {
+                        ForEach(RetrievalMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Reranker", selection: $kos.retrievalConfig.rerank) {
+                        ForEach(RerankMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Toggle("Graph expansion (follow [[links]])", isOn: $kos.retrievalConfig.graphExpansion)
+                    Toggle("Contextual chunks (doc title + summary in every chunk)", isOn: $kos.contextualRetrieval)
+                    Toggle("Index source code of mapped repos", isOn: $kos.indexCode)
+                    Text("Not sure? Run Insights → RAG Evals and click “Use best configuration”.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Embeddings (RAG)") {
+                    Picker("Provider", selection: $kos.embeddingProvider) {
+                        ForEach(EmbeddingProviderKind.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    TextField("Model", text: $kos.embeddingModel)
+                    if kos.embeddingProvider == .ollama {
+                        TextField("Ollama host", text: $kos.ollamaHost)
+                    }
+                    if kos.embeddingProvider == .voyage {
+                        SecureField("Voyage API key", text: $apiKey)
+                            .onSubmit { EmbeddingKeychain.save(apiKey, for: .voyage) }
+                        Button("Save key") { EmbeddingKeychain.save(apiKey, for: .voyage) }
+                    }
+                    Text(kos.embeddingProvider.note).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button(kos.isIndexing ? "Indexing…" : "Rebuild index") {
+                            Task { await kos.rebuildIndex(full: true) }
+                        }
+                        .disabled(kos.isIndexing)
+                        if kos.isIndexing { ProgressView(value: kos.indexProgress).frame(width: 120) }
+                        if let err = kos.indexError { Text(err).font(.caption).foregroundStyle(.red).lineLimit(2) }
+                    }
+                    Text("Chat answers use the provider chosen in AI Librarian settings (Claude, Ollama, OpenAI…).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Markdown vault") {
+                    Toggle("Mirror library as Markdown files", isOn: $kos.vaultEnabled)
+                    LabeledContent("Folder") {
+                        Text(kos.vaultURL?.path ?? "—").font(.caption).textSelection(.enabled).lineLimit(2)
+                    }
+                    HStack {
+                        Button("Choose folder…") { kos.chooseVaultFolder() }
+                        Button("Show in Finder") { kos.revealVault() }
+                        if kos.customVaultPath != nil {
+                            Button("Use default") { kos.customVaultPath = nil; kos.exportVaultNow() }
+                        }
+                    }
+                    Text("Every doc is a .md file with frontmatter. Open the folder in Obsidian or any editor; edits and new files are imported back.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+        }
+        .frame(width: 520, height: 600)
+        .onAppear {
+            if kos.embeddingProvider == .voyage { apiKey = EmbeddingKeychain.load(for: .voyage) }
+        }
+    }
+}

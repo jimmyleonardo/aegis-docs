@@ -407,7 +407,7 @@ final class AILibrarianService {
         return "Architecture Note"
     }
 
-    private func callProvider(systemPrompt: String, userPrompt: String) async throws -> String {
+    func callProvider(systemPrompt: String, userPrompt: String) async throws -> String {
         if provider == .offlineBuiltIn { return "" }
         let apiKey = AegisKeychain.load(for: provider)
         if provider.requiresAPIKey && apiKey.isEmpty {

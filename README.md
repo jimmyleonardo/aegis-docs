@@ -1,24 +1,84 @@
 # AegisDocs
 
-> **Native macOS Documentation Browser, Step-by-Step Learning Hub & MCP Knowledge Engine**
-> Built with SwiftUI, WKWebView, JavaScriptCore, and Model Context Protocol (MCP) — created by **Jimmy Leonardo**.
+> **The knowledge layer for developers and AI agents.** A native macOS source of truth that stays accurate against your code, heals itself, and serves grounded context to coding agents over MCP.
+> Built with SwiftUI, Swift Charts, NaturalLanguage, WKWebView and the Model Context Protocol. Created by **Jimmy Leonardo**.
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue)
 ![Swift 6](https://img.shields.io/badge/Swift-6.0-orange)
-![MCP Ready](https://img.shields.io/badge/MCP-16%20Tools-purple)
+![MCP Ready](https://img.shields.io/badge/MCP-49%20Tools-purple)
+![Tests](https://img.shields.io/badge/tests-36%20passing-green)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
 ![AegisDocs Main Interface](docs/screenshots/aegisdocs-main.png)
 
-**AegisDocs** combines three developer workflows into one fast, native macOS application:
+---
 
-1. **Dash-Style Documentation & Tutorial Browser** — Manage 13+ downloadable/removable documentation packs (Swift, SwiftUI, Android, Kotlin, Flutter, Python, Web/React/Next.js/TS, Go, Rust, Java, C/C++, PostgreSQL/SQLite/Firebase, Git/Docker/Kubernetes), search online tutorials (Apple Developer, Android Developers, Kotlin Docs, MDN, Medium, Dev.to, YouTube) inside multi-tab in-app browser tabs, save pages offline (`.webarchive`), and read in clean Reader Mode.
-2. **Step-by-Step Learning Hub (Zero to Mastery)** — Structured learning path folders (`Step 1 → Step 2 → ...`) with Markdown lessons, **interactive `Run Code ▶` playgrounds**, self-check quizzes, Feynman personal notes (**My Notes**), **Needs Review** flags, progress tracking, and a **Learning Dashboard**.
-3. **Native MCP Knowledge Engine (`aegisdocs-mcp`)** — 1-click **Connect / Remove** for Antigravity, Claude Code CLI, Claude Desktop, Gemini CLI, Cursor, and Windsurf. AI agents (including **AegisCeptor**) can both **generate structured step-by-step courses** and **query your docs, snippets, offline pages, and local project Markdown/OpenAPI folders** as a live knowledge base.
+## Case study
+
+### The problem
+Docs rot. Code changes every day, but the pages that explain it do not, and AI coding agents make it worse: they confidently follow outdated docs, or they get no project context at all and guess. Team knowledge ends up scattered across notes, wikis, tickets and chat.
+
+### The approach
+AegisDocs treats documentation as a **living system** with one job: to be the source of truth that humans and agents both read from.
+
+```text
+ Idea / PRD / Bug ──► Work Items ──┐                         ┌──► Claude Code / Cursor / any MCP agent
+ Notes, snippets, repo Markdown ───┼──► Knowledge layer ──MCP┤     (semantic_search, get_task_context,
+ Repository source code ───────────┘    (Markdown vault)     │      next_task, report_progress, report_outdated)
+                                         │      ▲            └──► Ask Library (RAG chat with citations)
+                         ┌───────────────┘      │
+                         ▼                      │
+        Retrieval pipeline                Self-healing engine
+        chunk → embed → BM25 + vector     broken links · unlinked mentions · learned links
+        → graph expansion → rerank        duplicates · stale pages · CODE DRIFT
+                         │                      │
+                         └──► Evals & telemetry ◄┘   (MRR / recall@k, LLM-as-judge, latency, tokens, acceptance)
+```
+
+### Key design decisions & trade-offs
+| Decision | Why | Trade-off |
+|---|---|---|
+| **Markdown vault** with YAML frontmatter as the storage contract | Portable (Obsidian, git, any editor); no lock-in | Two-way sync needs conflict rules: a file only wins when it is *newer* than the stored doc |
+| **Hybrid retrieval** (BM25 + embeddings) with a **local reranker** | Keyword search wins on exact API names, vectors on paraphrases; reranking fixes ordering cheaply | More moving parts, so every stage is measured by the eval harness |
+| **Selectable embeddings**: on-device (Apple), Ollama, OpenAI, Voyage | Free and private by default; higher quality when allowed | Index is rebuilt when the provider changes (unchanged chunks are reused via content hashes) |
+| **Contextual chunks** (doc title + summary + section prepended) | Chunks stay meaningful out of context | Slightly larger embedding inputs |
+| **Auto vs Review healing** with **adaptive thresholds** | Safe fixes happen without you; your dismissals raise the bar per fix type | Content rewrites always wait for a human |
+| **Guardrails** before any hosted call | Secrets/PII redaction and a local-only switch | Redaction can hide a value the model needed |
+| **Knowledge layer, not an agent runner** | AegisDocs owns *what & why* (spec, context, lessons); agents own *doing* (code, test, build) | Execution lives in the IDE/agent of your choice |
+
+### Results (built-in eval set, on-device embeddings)
+Reproducible: 12-doc corpus, 24 paraphrased questions, `swift test` (CI publishes this table on every push).
+
+| Retrieval configuration | Hit@1 | Recall@5 | MRR |
+|---|---|---|---|
+| Keyword (BM25) | 0.71 | 0.92 | 0.799 |
+| Vector | 0.46 | 0.71 | 0.547 |
+| Vector + contextual chunks | 0.50 | 0.75 | 0.596 |
+| Hybrid + contextual | 0.71 | 0.92 | 0.799 |
+| **Hybrid + local rerank + contextual** | **0.75** | **0.92** | **0.819** |
+| Hybrid + rerank + graph expansion + contextual | 0.75 | 0.92 | 0.819 |
+
+What this shows: contextual chunks improve vector MRR by **+9%** (0.547 → 0.596); on-device sentence embeddings alone are weak on short technical text, so hybrid retrieval with a reranker is the safe default. Hosted embeddings (Voyage/OpenAI) and the Voyage reranker can be compared in-app under **Insights → RAG Evals**, together with **LLM-as-judge** faithfulness and citation accuracy.
+
+### What I learned
+- Measure before tuning: intuition said "vectors beat keywords"; the evals said otherwise for this corpus.
+- Self-healing needs a human feedback loop, otherwise automation erodes trust. Acceptance rates per fix type now drive auto-apply thresholds.
+- The most dangerous bugs are in sync code: a failed read once could overwrite the whole library with an empty one. That path now backs up and blocks saving.
 
 ---
 
 ## Features
+
+### Knowledge OS
+- **Home**: health score, code-drift count, RAG index status, items needing attention, open tasks and self-healing activity.
+- **Markdown vault**: every doc is mirrored as `.md` with frontmatter (`aegis_id`, `status`, `tags`…). Edit in Obsidian or any editor; edits and new files are imported back. A stale file never overwrites newer edits.
+- **Ask Library (RAG)**: contextual heading-level chunks over docs, snippets, linked repo Markdown and (optionally) **source code** split by declarations. Hybrid BM25 + vector search, wiki-link **graph expansion**, **local or Voyage reranking**. Answers always cite sources and can be saved as new docs.
+- **Self-healing (Auto or Review)**: broken `[[links]]`, unlinked mentions, learned related links, duplicates (merge without deleting), stale pages and **code drift** with AI rewrites shown as diffs. Every fix goes through version history.
+- **Work Items**: Ideas, PRDs, Bugs and Tasks with acceptance criteria on a pipeline board (Inbox → Spec'd → Ready → Running → In Review → Done). AI drafts acceptance criteria, splits PRDs into tasks, and builds an **agent context pack** (spec + relevant knowledge + lessons + outdated-doc warnings). Agents claim Ready work and report progress and lessons through MCP.
+- **Insights**: **RAG Evals** (Hit@1, Recall@5, MRR, latency per configuration, misses, LLM-as-judge, "use best configuration"), **Usage** (searches with p50/p95 latency, LLM calls, estimated tokens, agent tool calls per day) and **Healing** (acceptance per fix type, adaptive auto-apply thresholds).
+- **Guardrails**: secret/PII redaction before hosted calls (API keys, tokens, private keys, passwords, emails) and a **local-only** mode.
+- **Databases**: Notion-style Table and Board views over docs and tasks.
+- **Architecture**: Archify-style living map of any repo (modules, dependencies, cycles, hotspots) linked to docs, with drift markers, coverage, module docs, latest-commit walkthroughs and interactive HTML export.
 
 ### Documentation & Tutorial Browser
 - **2-Pane Dash-Style Interface** with toggleable left panel (`⌘\`) for full-width distraction-free reading.
@@ -93,7 +153,7 @@ To disconnect at any time, click **`Remove`** in the same window.
 }
 ```
 
-### Available MCP Tools (16)
+### Available MCP Tools (49, highlights)
 
 | Tool | Purpose |
 |---|---|
@@ -113,12 +173,24 @@ To disconnect at any time, click **`Remove`** in the same window.
 | `list_docs` | List or filter saved documentation URLs, snippets & cheat sheets |
 | `add_doc_item` | Save a new tutorial URL, code snippet, or cheat sheet |
 | `delete_doc_item` | Delete a documentation item by ID |
+| `semantic_search` | RAG passages (contextual chunks) with source titles to cite |
+| `get_heal_queue` | Pending self-healing issues: drift, broken links, duplicates, stale pages |
+| `report_outdated` | Report a doc your change made outdated (optionally with a rewrite) → Heal Queue |
+| `create_work_item` | Capture an idea, PRD, bug or task from the IDE, with acceptance criteria |
+| `list_work_items` | List work items by status, type or repo |
+| `next_task` | Claim the most urgent Ready task/bug (marks it Running) |
+| `get_task_context` | Spec + acceptance criteria + relevant knowledge + lessons + outdated-doc warnings |
+| `report_progress` | Log progress, test results and status; lessons are saved to the knowledge base |
 
 ### Example Prompts
 - **Generate a course:**
   > *"Use aegisdocs MCP to create a 6-step beginner course 'SwiftUI from Zero to First App' with runnable Swift examples, practice exercises, and 2 quiz questions per step."*
 - **Review confusing topics:**
   > *"Call `get_needs_review` on aegisdocs and explain each flagged concept again using simpler analogies."*
+- **Agent work loop (Claude Code):**
+  > *"Use aegisdocs: call `next_task` for repo aegis-docs, then `get_task_context`. Implement it with tests, run the build, and `report_progress` with status review and any lesson learned. If a doc became outdated, call `report_outdated`."*
+- **Capture a bug from the IDE:**
+  > *"Create an aegisdocs work item: bug 'Search crashes on empty query', P1, with acceptance criteria."*
 - **Query docs during coding / AegisCeptor analysis:**
   > *"Search aegisdocs knowledge for our OpenAPI auth flow and Swift URLSession pattern."*
 
@@ -168,6 +240,9 @@ To disconnect at any time, click **`Remove`** in the same window.
 │   ├── generate_icon.swift            # Programmatic 1024px macOS AppIcon generator
 │   ├── build_app.sh                   # Release build + .app bundle + AppIcon.icns
 │   └── package_dmg.sh                 # Developer ID signing + DMG + Apple Notarization
+├── PLANNING.md                        # Roadmap & status
+├── .github/workflows/ci.yml           # Build + tests + eval summary on every push
+├── Tests/AegisDocsTests/              # 36 unit tests incl. the retrieval eval
 └── Sources/
     ├── AegisDocs/
     │   ├── AegisDocsApp.swift         # App lifecycle, MenuBarExtra & menu commands
@@ -175,6 +250,17 @@ To disconnect at any time, click **`Remove`** in the same window.
     │   │   ├── DocItem.swift          # DocItem, LocalDocFolder, WorkspaceTab
     │   │   └── LearningPath.swift     # LearningPath, Lesson, QuizQuestion
     │   ├── Services/
+    │   │   ├── KnowledgeOS/
+    │   │   │   ├── KnowledgeOSService.swift      # Coordinator: vault, index, heal queue, Ask Library, scheduler
+    │   │   │   ├── KnowledgeOS+Engineering.swift # LLM gateway, telemetry, evals, adaptive healing, work items
+    │   │   │   ├── MarkdownVault.swift           # Markdown/frontmatter mirror + wikilink helpers
+    │   │   │   ├── KnowledgeIndex.swift          # Chunking (docs + code), embeddings, index build
+    │   │   │   ├── RetrievalPipeline.swift       # BM25 + vector, graph expansion, local/Voyage rerank
+    │   │   │   ├── HealEngine.swift              # Issue detection + safe application
+    │   │   │   ├── EvalHarness.swift             # Datasets, Hit@1 / Recall@5 / MRR, built-in sample
+    │   │   │   ├── WorkItems.swift               # Idea / PRD / Bug / Task model + vault export
+    │   │   │   ├── Guardrails.swift              # Secret & PII redaction
+    │   │   │   └── Telemetry.swift               # JSON Lines event log shared with the MCP server
     │   │   ├── CodeRunnerService.swift # Native JavaScriptCore + safe local/online runner
     │   │   ├── FuzzyMatcher.swift     # Scored fuzzy search engine
     │   │   ├── GlobalHotKeyManager.swift # Carbon global hotkey (⌘⇧D)
@@ -209,6 +295,17 @@ To disconnect at any time, click **`Remove`** in the same window.
 
 - **Local default:** `~/Library/Application Support/AegisDocs/`
 - **With iCloud Drive Sync enabled:** `~/Library/Mobile Documents/com~apple~CloudDocs/AegisDocs/`
+- **Override (tests/CI, MCP server):** set `AEGISDOCS_DATA_DIR=/path/to/dir`
+
+Knowledge OS files in that folder: `Vault/` (Markdown mirror), `knowledge_index.json` (+ vector-free `knowledge_chunks.json` for MCP), `heal_queue.json`, `work_items.json`, `telemetry.jsonl`, `eval_runs.json`, `eval_dataset.json`, `knowledge_activity.json`.
+
+## Development
+
+```bash
+swift build          # app + MCP server
+swift test           # 36 tests, prints the retrieval eval table
+./scripts/package_dmg.sh   # signed + notarized DMG
+```
 
 ---
 
