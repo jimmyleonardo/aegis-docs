@@ -141,6 +141,7 @@ struct HealModePicker: View {
 
 extension Date {
     var kosRelative: String {
+        if abs(timeIntervalSinceNow) < 10 { return "just now" }
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .short
         return f.localizedString(for: self, relativeTo: Date())

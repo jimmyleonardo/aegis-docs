@@ -171,10 +171,12 @@ struct KnowledgeDatabaseView: View {
             statusMenu(doc).frame(width: 120, alignment: .leading)
             Text(doc.kind.shortLabel).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 110, alignment: .leading)
             Text(doc.folderName ?? "—").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).frame(width: 130, alignment: .leading)
-            HStack(spacing: 4) {
-                ForEach(doc.tags.prefix(3), id: \.self) { KOSPill(text: "#\($0)", tint: .secondary) }
-            }
-            .frame(width: 170, alignment: .leading).clipped()
+            Text(doc.tags.prefix(4).map { "#\($0)" }.joined(separator: " "))
+                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.tail)
+                .frame(width: 162, alignment: .leading)
+                .padding(.trailing, 8)
+                .help(doc.tags.map { "#\($0)" }.joined(separator: " "))
             Text(doc.updatedAt.kosRelative).font(.system(size: 11.5)).foregroundStyle(.tertiary).frame(width: 90, alignment: .leading)
         }
         .padding(.horizontal, 24).frame(height: 36)

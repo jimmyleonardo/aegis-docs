@@ -200,6 +200,7 @@ enum MarkdownText {
 
 /// Mirrors every DocItem as a `.md` file with YAML frontmatter, and imports edits / new files back.
 enum MarkdownVault {
+    static let workItemsFolder = "Work Items"
     static let codeStart = "<!-- aegis:code:start -->"
     static let codeEnd = "<!-- aegis:code:end -->"
 
@@ -368,9 +369,13 @@ enum MarkdownVault {
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return result }
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
-        for case let url as URL in enumerator where url.pathExtension.lowercased() == "md" {
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+        for case let url as URL in enumerator {
+            // Work items are mirrored by WorkItemLogic and must never come back as docs.
+            if url.lastPathComponent == workItemsFolder { enumerator.skipDescendants(); continue }
+            guard url.pathExtension.lowercased() == "md",
+                  let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let parsed = parse(text)
+            if parsed.meta["aegis_work_item"] != nil { continue }
             if let idStr = parsed.meta["aegis_id"], let id = UUID(uuidString: idStr) {
                 guard var item = byID[id] else { continue }
                 // Only import when the file differs from what AegisDocs would write…

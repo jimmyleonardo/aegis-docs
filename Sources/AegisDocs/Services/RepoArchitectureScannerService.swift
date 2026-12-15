@@ -54,8 +54,11 @@ enum RepoArchitectureScannerService {
                 let rel = fileURL.path.replacingOccurrences(of: rootPath + "/", with: "")
                 let comps = rel.split(separator: "/").map(String.init)
                 let moduleName: String
-                if comps.count >= 3 && (comps[0] == "Sources" || comps[0] == "src" || comps[0] == "packages" || comps[0] == "app") {
+                if comps.count >= 4 && (comps[0] == "Sources" || comps[0] == "src" || comps[0] == "packages" || comps[0] == "app") {
                     moduleName = "\(comps[1])/\(comps[2])"
+                } else if comps.count == 3 && (comps[0] == "Sources" || comps[0] == "src" || comps[0] == "packages" || comps[0] == "app") {
+                    // A file directly inside a target folder belongs to that target, not to a module named after the file.
+                    moduleName = comps[1]
                 } else if comps.count >= 2 {
                     moduleName = comps[0]
                 } else {

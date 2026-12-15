@@ -117,6 +117,14 @@ final class DocStore {
     }
 
     var appSupportDir: URL {
+        // Explicit override for demos, screenshots and tests (same variable as the MCP server).
+        if let override = ProcessInfo.processInfo.environment["AEGISDOCS_DATA_DIR"], !override.isEmpty {
+            let dir = URL(fileURLWithPath: override, isDirectory: true)
+            if !fileManager.fileExists(atPath: dir.path) {
+                try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            return dir
+        }
         if let custom = customSyncFolderPath, !custom.isEmpty {
             let dir = URL(fileURLWithPath: custom, isDirectory: true)
             if !fileManager.fileExists(atPath: dir.path) {

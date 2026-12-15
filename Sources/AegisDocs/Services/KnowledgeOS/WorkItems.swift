@@ -132,7 +132,7 @@ enum WorkItemLogic {
 
     static func exportToVault(_ items: [WorkItem], root: URL) {
         let fm = FileManager.default
-        let dir = root.appendingPathComponent("Work Items", isDirectory: true)
+        let dir = root.appendingPathComponent(MarkdownVault.workItemsFolder, isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let bad = CharacterSet(charactersIn: "/\\:*?\"<>|#^[]\n\r\t")
         var keep: Set<String> = []

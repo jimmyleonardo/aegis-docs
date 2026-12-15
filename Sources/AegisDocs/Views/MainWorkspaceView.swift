@@ -153,6 +153,8 @@ struct MainWorkspaceView: View {
         .onAppear {
             autoPilotOrbs.startScheduler(store: store)
             KnowledgeOS.shared.start(store: store)
+            DemoMode.prepare(store: store)
+            if let space = DemoMode.startSpace { selectedSpace = space }
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {

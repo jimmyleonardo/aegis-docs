@@ -6,7 +6,7 @@
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue)
 ![Swift 6](https://img.shields.io/badge/Swift-6.0-orange)
 ![MCP Ready](https://img.shields.io/badge/MCP-49%20Tools-purple)
-![Tests](https://img.shields.io/badge/tests-36%20passing-green)
+![Tests](https://img.shields.io/badge/tests-38%20passing-green)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
 ![AegisDocs Main Interface](docs/screenshots/aegisdocs-main.png)
@@ -303,7 +303,7 @@ Knowledge OS files in that folder: `Vault/` (Markdown mirror), `knowledge_index.
 
 ```bash
 swift build          # app + MCP server
-swift test           # 36 tests, prints the retrieval eval table
+swift test           # 38 tests, prints the retrieval eval table
 ./scripts/package_dmg.sh   # signed + notarized DMG
 ```
 

@@ -26,9 +26,14 @@ struct ArchitectureMapView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let report {
                 HStack(spacing: 0) {
-                    mapCanvas(report)
+                    GeometryReader { geo in
+                        mapCanvas(report)
+                            .onAppear { fitZoom(report, width: geo.size.width, height: geo.size.height) }
+                            .onChange(of: report.repoPath) { _, _ in fitZoom(report, width: geo.size.width, height: geo.size.height) }
+                    }
                     Divider().opacity(0.5)
                     detailPanel(report).frame(width: 300)
+                        .transaction { $0.animation = nil }
                 }
             } else {
                 emptyState
@@ -99,32 +104,14 @@ struct ArchitectureMapView: View {
     private struct NodeLayout { let name: String; let rect: CGRect }
 
     private func layout(_ report: RepoDiagnosisReport) -> (nodes: [String: CGRect], size: CGSize) {
-        let names = report.modules.map(\.name)
-        var depth: [String: Int] = Dictionary(uniqueKeysWithValues: names.map { ($0, 0) })
-        // Importers on the left, dependencies to the right (longest path, bounded for cycles).
-        for _ in 0..<names.count {
-            var changed = false
-            for (from, to) in report.edges {
-                guard let d = depth[from], let cur = depth[to] else { continue }
-                if cur < d + 1 && d + 1 < names.count { depth[to] = d + 1; changed = true }
-            }
-            if !changed { break }
-        }
-        let columns = Dictionary(grouping: names, by: { depth[$0] ?? 0 })
-        let w: CGFloat = 180, h: CGFloat = 66, colGap: CGFloat = 90, rowGap: CGFloat = 22, pad: CGFloat = 40
-        var rects: [String: CGRect] = [:]
-        let maxRows = columns.values.map(\.count).max() ?? 1
-        let totalH = CGFloat(maxRows) * (h + rowGap)
-        for (col, list) in columns {
-            let sorted = list.sorted()
-            let colH = CGFloat(sorted.count) * (h + rowGap)
-            let offsetY = (totalH - colH) / 2
-            for (row, name) in sorted.enumerated() {
-                rects[name] = CGRect(x: pad + CGFloat(col) * (w + colGap), y: pad + offsetY + CGFloat(row) * (h + rowGap), width: w, height: h)
-            }
-        }
-        let maxCol = columns.keys.max() ?? 0
-        return (rects, CGSize(width: pad * 2 + CGFloat(maxCol + 1) * (w + colGap), height: pad * 2 + totalH))
+        ArchitectureLayout.compute(names: report.modules.map(\.name), edges: report.edges.map { ($0.from, $0.to) })
+    }
+
+    /// Shrinks the diagram so the whole map is visible on first load (never enlarges past 100%).
+    private func fitZoom(_ report: RepoDiagnosisReport, width: CGFloat, height: CGFloat) {
+        let size = layout(report).size
+        guard size.width > 0, size.height > 0, width > 0, height > 0 else { return }
+        zoom = max(0.5, min(1, min(width / size.width, height / size.height)))
     }
 
     private func linkedDocs(for module: String, in report: RepoDiagnosisReport) -> [DocItem] {
@@ -527,5 +514,76 @@ struct ArchitectureMapView: View {
         } catch {
             store.showToast("Export failed: \(error.localizedDescription)")
         }
+    }
+}
+
+/// Layered left-to-right layout. Cycles are broken by ignoring DFS back edges, and empty layers are removed,
+/// so every module lands in a compact, visible column.
+enum ArchitectureLayout {
+    static let nodeSize = CGSize(width: 180, height: 66)
+    static let maxColumns = 4
+
+    static func layers(names: [String], edges: [(String, String)]) -> [String: Int] {
+        let nameSet = Set(names)
+        var adj: [String: [String]] = [:]
+        for (a, b) in edges where nameSet.contains(a) && nameSet.contains(b) && a != b { adj[a, default: []].append(b) }
+        // 1. Keep only forward/tree/cross edges of a DFS (drops back edges → acyclic).
+        var state: [String: Int] = [:] // 0 new, 1 on stack, 2 done
+        var dag: [String: [String]] = [:]
+        func dfs(_ n: String) {
+            state[n] = 1
+            for m in (adj[n] ?? []).sorted() {
+                switch state[m] ?? 0 {
+                case 0: dag[n, default: []].append(m); dfs(m)
+                case 2: dag[n, default: []].append(m)
+                default: break // back edge (cycle) ignored for layout
+                }
+            }
+            state[n] = 2
+        }
+        let indegree = Dictionary(grouping: edges.map(\.1), by: { $0 }).mapValues(\.count)
+        for n in names.sorted(by: { (indegree[$0] ?? 0, $0) < (indegree[$1] ?? 0, $1) }) where (state[n] ?? 0) == 0 { dfs(n) }
+        // 2. Longest path from sources on the DAG.
+        var depth: [String: Int] = [:]
+        func longest(_ n: String) -> Int {
+            if let d = depth[n] { return d }
+            depth[n] = 0
+            let parents = dag.filter { $0.value.contains(n) }.map(\.key)
+            let d = parents.map { longest($0) + 1 }.max() ?? 0
+            depth[n] = d
+            return d
+        }
+        for n in names { _ = longest(n) }
+        // 3. Compress empty layers.
+        let used = Array(Set(depth.values)).sorted()
+        let remap = Dictionary(uniqueKeysWithValues: used.enumerated().map { ($1, $0) })
+        var result = depth.mapValues { remap[$0] ?? 0 }
+        // 4. Long dependency chains become a single unreadable row: fold them into at most `maxColumns` bands.
+        let layerCount = used.count
+        if layerCount > maxColumns {
+            result = result.mapValues { $0 * maxColumns / layerCount }
+        }
+        return result
+    }
+
+    static func compute(names: [String], edges: [(String, String)]) -> (nodes: [String: CGRect], size: CGSize) {
+        guard !names.isEmpty else { return ([:], .zero) }
+        let layer = layers(names: names, edges: edges)
+        let columns = Dictionary(grouping: names, by: { layer[$0] ?? 0 })
+        let w = nodeSize.width, h = nodeSize.height
+        let colGap: CGFloat = 90, rowGap: CGFloat = 22, pad: CGFloat = 40
+        let maxRows = columns.values.map(\.count).max() ?? 1
+        let totalH = CGFloat(maxRows) * (h + rowGap) - rowGap
+        var rects: [String: CGRect] = [:]
+        for (col, list) in columns {
+            let sorted = list.sorted()
+            let colH = CGFloat(sorted.count) * (h + rowGap) - rowGap
+            let offsetY = (totalH - colH) / 2
+            for (row, name) in sorted.enumerated() {
+                rects[name] = CGRect(x: pad + CGFloat(col) * (w + colGap), y: pad + offsetY + CGFloat(row) * (h + rowGap), width: w, height: h)
+            }
+        }
+        let cols = (columns.keys.max() ?? 0) + 1
+        return (rects, CGSize(width: pad * 2 + CGFloat(cols) * w + CGFloat(cols - 1) * colGap, height: pad * 2 + totalH))
     }
 }

@@ -27,7 +27,7 @@ _Last updated: 2026-12-15_
 | RAG evals | ✅ Done | Hit@1, Recall@5, MRR, latency, misses; built-in reproducible set; LLM-as-judge |
 | Observability | ✅ Done | `telemetry.jsonl` shared by app + MCP; Insights → Usage |
 | Guardrails | ✅ Done | Secret/PII redaction, local-only mode |
-| Tests + CI | ✅ Done | 36 tests; GitHub Actions publishes the eval table |
+| Tests + CI | ✅ Done | 38 tests; GitHub Actions publishes the eval table |
 | Data-safety fix | ✅ Done | Unreadable `library.json` is backed up, never overwritten |
 
 ---

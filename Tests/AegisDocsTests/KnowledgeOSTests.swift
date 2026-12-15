@@ -131,6 +131,12 @@ final class MarkdownVaultTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "scan must not delete before the doc is saved")
     }
 
+    func testWorkItemMirrorsAreNeverImportedAsDocs() {
+        WorkItemLogic.exportToVault([WorkItem(type: .bug, title: "Crash on launch")], root: root)
+        let result = MarkdownVault.scanForChanges(items: [], root: root)
+        XCTAssertTrue(result.created.isEmpty, "work item markdown must not become docs")
+    }
+
     func testDuplicateTitlesGetDistinctFiles() {
         let a = DocItem(title: "Same", kind: .note, category: .other, notesMarkdown: "A")
         let b = DocItem(title: "Same", kind: .note, category: .other, notesMarkdown: "B")

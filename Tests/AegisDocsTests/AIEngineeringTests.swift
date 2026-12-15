@@ -192,3 +192,21 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(Telemetry.percentile([1, 2, 3, 4, 100], 0.5), 3)
     }
 }
+
+final class ArchitectureLayoutTests: XCTestCase {
+    func testCyclesDoNotPushModulesOffScreen() {
+        let names = ["App", "Views", "Store", "Services", "Theme", "Models"]
+        let edges = [("App", "Views"), ("Views", "Store"), ("Store", "Views"), ("Services", "Store"), ("Store", "Services"),
+                     ("Views", "Theme"), ("Theme", "Views"), ("Store", "Models")]
+        let layers = ArchitectureLayout.layers(names: names, edges: edges)
+        XCTAssertEqual(Set(layers.keys), Set(names))
+        XCTAssertEqual(layers.values.min(), 0, "the first column is never empty")
+        XCTAssertLessThan(layers.values.max() ?? 99, names.count - 1, "cycles must not inflate depth")
+        XCTAssertEqual(Set(layers.values), Set(0...(layers.values.max() ?? 0)), "no empty columns")
+        let chain = (0..<10).map { "M\($0)" }
+        let chainLayers = ArchitectureLayout.layers(names: chain, edges: (0..<9).map { ("M\($0)", "M\($0 + 1)") })
+        XCTAssertLessThanOrEqual((chainLayers.values.max() ?? 0) + 1, ArchitectureLayout.maxColumns, "long chains fold into a few columns")
+        let (rects, size) = ArchitectureLayout.compute(names: names, edges: edges)
+        for r in rects.values { XCTAssertTrue(CGRect(origin: .zero, size: size).contains(r)) }
+    }
+}

@@ -29,6 +29,13 @@ struct KnowledgeHomeView: View {
             }
     }
 
+    /// Work items that need attention now: running, in review, then ready, by priority.
+    private var activeWork: [WorkItem] {
+        let order: [WorkItemStatus: Int] = [.running: 0, .review: 1, .ready: 2]
+        return kos.workItems.filter { order[$0.status] != nil }
+            .sorted { (order[$0.status] ?? 9, $0.priorityRank) < (order[$1.status] ?? 9, $1.priorityRank) }
+    }
+
     private var recentDocs: [DocItem] {
         Array(store.items.sorted { $0.updatedAt > $1.updatedAt }.prefix(6))
     }
@@ -173,12 +180,27 @@ struct KnowledgeHomeView: View {
     private var tasksCard: some View {
         KOSCard {
             VStack(alignment: .leading, spacing: 10) {
-                KOSSectionHeader(title: "Open tasks", icon: "checklist",
-                                 trailing: AnyView(Button("All tasks") { onNavigate(.databases) }.buttonStyle(.link).font(.system(size: 12))))
-                if openTasks.isEmpty {
-                    Text("No open tasks.").font(.callout).foregroundStyle(.secondary).padding(.vertical, 6)
-                } else {
-                    ForEach(openTasks.prefix(6)) { task in
+                KOSSectionHeader(title: "Active work", icon: "checklist",
+                                 trailing: AnyView(Button("Work Items") { onNavigate(.workItems) }.buttonStyle(.link).font(.system(size: 12))))
+                let active = activeWork
+                if active.isEmpty && openTasks.isEmpty {
+                    Text("Nothing in progress.").font(.callout).foregroundStyle(.secondary).padding(.vertical, 6)
+                }
+                ForEach(active.prefix(5)) { item in
+                    Button { onNavigate(.workItems) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: item.type.icon).foregroundStyle(item.type.tint).frame(width: 16)
+                            Text(item.title).font(.system(size: 12.5)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            KOSPill(text: item.status.label, tint: item.status.tint)
+                            KOSPill(text: item.priority, tint: item.priorityRank <= 1 ? .red : .secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if !openTasks.isEmpty {
+                    ForEach(openTasks.prefix(max(0, 6 - activeWork.count))) { task in
                         HStack(spacing: 8) {
                             Button {
                                 withAnimation { store.toggleTaskDone(task.id) }
