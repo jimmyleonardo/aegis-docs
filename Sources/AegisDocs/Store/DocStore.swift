@@ -1,3 +1,4 @@
+import os
 import AppKit
 import Foundation
 import Observation
@@ -26,6 +27,8 @@ final class DocStore {
     var graphIncludeSharedTags: Bool = true
     var focusedGraphNodeID: String?
     var graphRevision: Int = 0
+    @ObservationIgnored private var librarySaveGeneration = 0
+    @ObservationIgnored private var librarySavesInFlight = 0
     var selectedFilter: SidebarFilter = .all
     var searchQuery: String = ""
 
@@ -208,6 +211,11 @@ final class DocStore {
         dec.dateDecodingStrategy = .iso8601
         self.decoder = dec
 
+        // Make sure background library writes finish before the app exits.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            DocStore.librarySaveQueue.sync {}
+        }
+
         loadStorageConfig()
         loadThemePreference()
         load()
@@ -247,6 +255,7 @@ final class DocStore {
     }
 
     private func checkExternalFileChanges() {
+        guard librarySavesInFlight == 0 else { return }
         if let mod = fileModDate(libraryFileURL),
            lastLibraryModDate == nil || mod > lastLibraryModDate! {
             lastLibraryModDate = mod
@@ -547,15 +556,42 @@ final class DocStore {
             showToast("Library was not loaded correctly; changes are not saved to protect your data.")
             return
         }
-        do {
-            let data = try encoder.encode(items)
-            try data.write(to: libraryFileURL, options: .atomic)
-            lastLibraryModDate = fileModDate(libraryFileURL)
-            KnowledgeOS.shared.scheduleVaultExport()
-        } catch {
-            showToast("Failed to save library: \(error.localizedDescription)")
+        // Encoding + writing the whole library is slow for large vaults, so it runs
+        // off the main thread on a serial queue. Only the latest snapshot is written.
+        let snapshot = items
+        let url = libraryFileURL
+        let enc = encoder
+        librarySaveGeneration += 1
+        let generation = librarySaveGeneration
+        librarySavesInFlight += 1
+        DocStore.latestQueuedGeneration.withLock { $0 = generation }
+        DocStore.librarySaveQueue.async { [weak self] in
+            var failure: String?
+            if DocStore.latestQueuedGeneration.withLock({ $0 }) == generation {
+                do {
+                    let data = try enc.encode(snapshot)
+                    try data.write(to: url, options: .atomic)
+                } catch {
+                    failure = error.localizedDescription
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.librarySavesInFlight -= 1
+                self.lastLibraryModDate = self.fileModDate(url)
+                if let failure { self.showToast("Failed to save library: \(failure)") }
+            }
         }
+        KnowledgeOS.shared.scheduleVaultExport()
     }
+
+    /// Blocks until queued library writes are on disk (used at quit).
+    func flushPendingSaves() {
+        DocStore.librarySaveQueue.sync {}
+    }
+
+    private static let librarySaveQueue = DispatchQueue(label: "aegisdocs.library-save", qos: .userInitiated)
+    private static let latestQueuedGeneration = OSAllocatedUnfairLock(initialState: 0)
 
     func loadLearningPaths() {
         if fileManager.fileExists(atPath: learningPathsFileURL.path),

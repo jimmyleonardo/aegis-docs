@@ -1203,8 +1203,11 @@ struct MarkdownNoteEditorView: View {
         updated.tags = draftTags
         updated.sourceFilePath = draftSourceFile
         updated.sourceGitCommit = draftGitCommit
+        // Only rebuild the graph when links or the title changed, not on every keystroke pause.
+        let linksChanged = updated.title != item.title
+            || MarkdownText.wikiLinks(in: updated.notesMarkdown) != MarkdownText.wikiLinks(in: item.notesMarkdown)
         store.update(updated)
-        store.graphRevision += 1
+        if linksChanged { store.graphRevision += 1 }
         isDirty = false
     }
 
