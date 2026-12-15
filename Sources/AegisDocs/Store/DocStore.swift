@@ -1003,6 +1003,20 @@ final class DocStore {
         showToast("Deleted \"\(item.title)\"")
     }
 
+    /// Deletes many docs with a single save (bulk selection in the Library).
+    func deleteItems(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let count = items.filter { ids.contains($0.id) }.count
+        items.removeAll { ids.contains($0.id) }
+        for id in ids { deleteOfflineArchive(for: id, updateModel: false) }
+        openTabs.removeAll { $0.itemID.map(ids.contains) ?? false }
+        if let activeID = activeTabID, !openTabs.contains(where: { $0.id == activeID }) {
+            activeTabID = openTabs.last?.id
+        }
+        save()
+        showToast("Deleted \(count) doc\(count == 1 ? "" : "s")")
+    }
+
     func toggleFavorite(_ item: DocItem) {
         guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[idx].isFavorite.toggle()

@@ -71,6 +71,9 @@ struct MainWorkspaceView: View {
     @State private var aiLibrarian = AILibrarianService()
     @State private var autoPilotOrbs = AutoPilotOrbsService()
     @AppStorage("AegisDocs.libraryIsListView") private var isListView: Bool = false
+    @State private var isSelectingDocs = false
+    @State private var selectedDocIDs: Set<UUID> = []
+    @State private var isConfirmingBulkDelete = false
     @AppStorage("AegisDocs.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
 
     private var accentViolet: Color { AegisThemeManager.shared.accentColor }
@@ -1202,6 +1205,17 @@ struct MainWorkspaceView: View {
 
                         HStack(spacing: 4) {
                             Button {
+                                withAnimation(.easeInOut(duration: 0.14)) {
+                                    isSelectingDocs.toggle()
+                                    selectedDocIDs.removeAll()
+                                }
+                            } label: {
+                                Image(systemName: isSelectingDocs ? "checkmark.circle.fill" : "checkmark.circle")
+                            }
+                            .buttonStyle(AegisIconButtonStyle(tint: isSelectingDocs ? accentViolet : .secondary))
+                            .help(isSelectingDocs ? "Done selecting" : "Select multiple docs")
+
+                            Button {
                                 withAnimation(.easeInOut(duration: 0.14)) { isListView = false }
                             } label: {
                                 Image(systemName: "square.grid.2x2")
@@ -1291,16 +1305,19 @@ struct MainWorkspaceView: View {
                 } else {
                     // Notes & Saved Docs (Grid OR List)
                     if !filteredItems.isEmpty {
+                        if isSelectingDocs {
+                            bulkSelectionBar(visible: filteredItems)
+                        }
                         if isListView {
                             LazyVStack(spacing: 6) {
                                 ForEach(filteredItems) { item in
-                                    libraryDocListRow(item)
+                                    selectableDoc(item) { libraryDocListRow(item) }
                                 }
                             }
                         } else {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 360), spacing: AegisDS.gridSpacing)], spacing: AegisDS.gridSpacing) {
                                 ForEach(filteredItems) { item in
-                                    libraryDocCard(item)
+                                    selectableDoc(item) { libraryDocCard(item) }
                                 }
                             }
                         }
@@ -1557,6 +1574,80 @@ struct MainWorkspaceView: View {
         }
         .padding(14)
         .aegisHoverCard(cornerRadius: 12)
+    }
+
+    // MARK: - Bulk selection
+
+    /// In selection mode a tap toggles the checkbox instead of opening the doc.
+    @ViewBuilder
+    private func selectableDoc<Content: View>(_ item: DocItem, @ViewBuilder content: () -> Content) -> some View {
+        if isSelectingDocs {
+            let isOn = selectedDocIDs.contains(item.id)
+            content()
+                .allowsHitTesting(false)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(isOn ? accentViolet : Color.clear, lineWidth: 2)
+                )
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18))
+                        .foregroundStyle(isOn ? accentViolet : .secondary)
+                        .background(Circle().fill(Color(nsColor: .textBackgroundColor)))
+                        .padding(8)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if isOn { selectedDocIDs.remove(item.id) } else { selectedDocIDs.insert(item.id) }
+                }
+        } else {
+            content()
+        }
+    }
+
+    private func bulkSelectionBar(visible: [DocItem]) -> some View {
+        let visibleIDs = Set(visible.map(\.id))
+        let allSelected = !visibleIDs.isEmpty && visibleIDs.isSubset(of: selectedDocIDs)
+        let count = selectedDocIDs.count
+        return HStack(spacing: 10) {
+            Text(count == 0 ? "Tap docs to select them" : "\(count) selected")
+                .font(.callout.weight(.semibold))
+            Spacer()
+            Button(allSelected ? "Deselect All" : "Select All (\(visible.count))") {
+                if allSelected { selectedDocIDs.subtract(visibleIDs) } else { selectedDocIDs.formUnion(visibleIDs) }
+            }
+            .buttonStyle(AegisSecondaryButtonStyle())
+            Button(role: .destructive) {
+                isConfirmingBulkDelete = true
+            } label: {
+                Label("Delete \(count)", systemImage: "trash")
+            }
+            .buttonStyle(AegisPrimaryButtonStyle())
+            .tint(.red)
+            .disabled(count == 0)
+            Button("Cancel") {
+                isSelectingDocs = false
+                selectedDocIDs.removeAll()
+            }
+            .buttonStyle(AegisSecondaryButtonStyle())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(accentViolet.opacity(0.08)))
+        .confirmationDialog(
+            "Delete \(count) doc\(count == 1 ? "" : "s")?",
+            isPresented: $isConfirmingBulkDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete \(count)", role: .destructive) {
+                store.deleteItems(ids: selectedDocIDs)
+                selectedDocIDs.removeAll()
+                isSelectingDocs = false
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently removes them from your library. This cannot be undone.")
+        }
     }
 
     private func libraryDocListRow(_ item: DocItem) -> some View {
