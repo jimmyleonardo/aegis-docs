@@ -132,13 +132,18 @@ struct KnowledgeHomeView: View {
         }
         .sheet(isPresented: $isShowingGuide) {
             KnowledgeGuideSheet(onNavigate: onNavigate)
+                .onAppear { hasSeenGuide = true }
         }
         .onAppear {
             // Show the guide once, the first time someone opens Home (not in screenshot/demo automation).
             let env = ProcessInfo.processInfo.environment
             if env["AEGISDOCS_SHOW_GUIDE"] == "1" || (!hasSeenGuide && env["AEGISDOCS_START_SPACE"] == nil) {
-                hasSeenGuide = true
-                isShowingGuide = true
+                // Presenting a sheet while the window is still being set up is silently dropped by SwiftUI,
+                // so wait a moment. The "seen" flag is only stored once the guide is actually on screen.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    isShowingGuide = true
+                }
             }
         }
     }
