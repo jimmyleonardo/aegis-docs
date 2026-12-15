@@ -210,3 +210,39 @@ final class ArchitectureLayoutTests: XCTestCase {
         for r in rects.values { XCTAssertTrue(CGRect(origin: .zero, size: size).contains(r)) }
     }
 }
+
+final class FolderPathTests: XCTestCase {
+    func testContainsIsCaseInsensitiveAndRespectsBoundaries() {
+        XCTAssertTrue(FolderPath.contains("Backend", "backend/Auth"))
+        XCTAssertTrue(FolderPath.contains("Backend", "Backend"))
+        XCTAssertFalse(FolderPath.contains("Back", "Backend"), "prefix must stop at a / boundary")
+        XCTAssertFalse(FolderPath.contains("Backend", nil))
+    }
+
+    func testRenameMovesSubfolders() {
+        XCTAssertEqual(FolderPath.replacingPrefix("Backend", with: "Server", in: "Backend/Auth/JWT"), "Server/Auth/JWT")
+        XCTAssertEqual(FolderPath.replacingPrefix("Backend", with: "Server", in: "Frontend"), "Frontend")
+        XCTAssertEqual(FolderPath.parent("A/B/C"), "A/B")
+        XCTAssertNil(FolderPath.parent("A"))
+        XCTAssertEqual(FolderPath.depth("A/B/C"), 2)
+        XCTAssertEqual(FolderPath.name("A/B/C"), "C")
+    }
+
+    func testTreeOrderKeepsChildrenUnderParent() {
+        let sorted = ["B", "A/C", "A", "A/B", "a/b/x"].sorted(by: FolderPath.treeOrder)
+        XCTAssertEqual(sorted, ["A", "A/B", "a/b/x", "A/C", "B"])
+    }
+
+    func testVaultUsesNestedDirectoriesAndImportsThemBack() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let item = DocItem(title: "JWT", kind: .note, category: .other, notesMarkdown: "x", folderName: "Backend/Auth")
+        MarkdownVault.export(items: [item], to: root)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Backend/Auth/JWT.md").path))
+
+        let newFile = root.appendingPathComponent("Backend/Auth/Sessions.md")
+        try "Session notes".write(to: newFile, atomically: true, encoding: .utf8)
+        let created = MarkdownVault.scanForChanges(items: [item], root: root).created
+        XCTAssertEqual(created.first?.item.folderName, "Backend/Auth")
+    }
+}

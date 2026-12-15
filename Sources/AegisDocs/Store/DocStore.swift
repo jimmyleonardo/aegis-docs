@@ -1796,9 +1796,40 @@ final class DocStore {
 
     // MARK: - Custom Folders / Grouping
 
+    /// All folder paths ("Parent/Child" for sub-folders), including implied parents, sorted as a tree.
     var allFolderNames: [String] {
         let fromItems = items.compactMap { $0.folderName?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        return Array(Set(customFolders + fromItems)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        var all = Set<String>()
+        for path in customFolders + fromItems {
+            let parts = FolderPath.components(path)
+            for i in parts.indices { all.insert(parts[0...i].joined(separator: "/")) }
+        }
+        return all.sorted { FolderPath.treeOrder($0, $1) }
+    }
+
+    /// Number of items in a folder including its sub-folders.
+    func itemCount(inFolder folder: String) -> Int {
+        items.filter { FolderPath.contains(folder, $0.folderName) }.count
+    }
+
+    func renameFolder(_ oldPath: String, to newName: String) {
+        let cleanName = newName.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        guard !cleanName.isEmpty else { return }
+        let parent = FolderPath.parent(oldPath)
+        let newPath = parent.map { "\($0)/\(cleanName)" } ?? cleanName
+        guard newPath.caseInsensitiveCompare(oldPath) != .orderedSame || newPath != oldPath else { return }
+        customFolders = customFolders.map { FolderPath.replacingPrefix(oldPath, with: newPath, in: $0) }
+        customFolders = Array(Set(customFolders)).sorted { FolderPath.treeOrder($0, $1) }
+        for idx in items.indices {
+            if let f = items[idx].folderName, FolderPath.contains(oldPath, f) {
+                items[idx].folderName = FolderPath.replacingPrefix(oldPath, with: newPath, in: f)
+                items[idx].updatedAt = Date()
+            }
+        }
+        saveCustomFolders()
+        save()
+        graphRevision += 1
+        showToast("Renamed folder to \"\(newPath)\"")
     }
 
     func loadCustomFolders() {
@@ -1829,9 +1860,11 @@ final class DocStore {
     }
 
     func deleteFolder(named name: String) {
-        customFolders.removeAll { $0.caseInsensitiveCompare(name) == .orderedSame }
-        for idx in items.indices where items[idx].folderName?.caseInsensitiveCompare(name) == .orderedSame {
-            items[idx].folderName = nil
+        // Removes the folder and its sub-folders; their notes move up to the parent folder (never deleted).
+        let parent = FolderPath.parent(name)
+        customFolders.removeAll { FolderPath.contains(name, $0) }
+        for idx in items.indices where FolderPath.contains(name, items[idx].folderName) {
+            items[idx].folderName = parent
         }
         saveCustomFolders()
         save()

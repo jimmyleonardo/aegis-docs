@@ -54,6 +54,9 @@ struct MainWorkspaceView: View {
     @State private var libraryFilter: LibraryCategoryFilter = .all
     @State private var selectedFolderName: String? = nil
     @State private var isCreatingFolder: Bool = false
+    @State private var folderBeingRenamed: String? = nil
+    @State private var subfolderParent: String? = nil
+    @State private var folderDropTarget: String? = nil
     @State private var newFolderNameInput: String = ""
     @State private var isSidebarVisible: Bool = true
     @State private var isInspectorVisible: Bool = false
@@ -342,6 +345,42 @@ struct MainWorkspaceView: View {
         } message: {
             Text("Group your notes, snippets, and docs into organized folders.")
         }
+        .alert("Rename Folder", isPresented: Binding(get: { folderBeingRenamed != nil }, set: { if !$0 { folderBeingRenamed = nil } })) {
+            TextField("Folder name", text: $newFolderNameInput)
+            Button("Cancel", role: .cancel) { newFolderNameInput = ""; folderBeingRenamed = nil }
+            Button("Rename") {
+                if let old = folderBeingRenamed {
+                    let parent = FolderPath.parent(old)
+                    let clean = newFolderNameInput.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+                    store.renameFolder(old, to: newFolderNameInput)
+                    if let sel = selectedFolderName, FolderPath.contains(old, sel), !clean.isEmpty {
+                        selectedFolderName = FolderPath.replacingPrefix(old, with: parent.map { "\($0)/\(clean)" } ?? clean, in: sel)
+                    }
+                }
+                newFolderNameInput = ""
+                folderBeingRenamed = nil
+            }
+        } message: {
+            Text("Notes inside keep their place; sub-folders move with it.")
+        }
+        .alert("New Sub-folder", isPresented: Binding(get: { subfolderParent != nil }, set: { if !$0 { subfolderParent = nil } })) {
+            TextField("Sub-folder name", text: $newFolderNameInput)
+            Button("Cancel", role: .cancel) { newFolderNameInput = ""; subfolderParent = nil }
+            Button("Create") {
+                let clean = newFolderNameInput.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+                if let parent = subfolderParent, !clean.isEmpty {
+                    let path = "\(parent)/\(clean)"
+                    store.createFolder(named: path)
+                    selectedSpace = .library
+                    selectedFolderName = path
+                    store.activeTabID = nil
+                }
+                newFolderNameInput = ""
+                subfolderParent = nil
+            }
+        } message: {
+            Text("Inside \(subfolderParent ?? "")")
+        }
         .onReceive(NotificationCenter.default.publisher(for: .aegisDocsOpenQuickSearch)) { _ in
             store.isShowingQuickSearch = true
         }
@@ -594,7 +633,8 @@ struct MainWorkspaceView: View {
                         } else {
                             ForEach(store.allFolderNames, id: \.self) { folder in
                                 let isFolderActive = (selectedSpace == .library && selectedFolderName == folder)
-                                let count = store.items.filter { $0.folderName?.caseInsensitiveCompare(folder) == .orderedSame }.count
+                                let count = store.itemCount(inFolder: folder)
+                                let isDropTarget = folderDropTarget == folder
                                 Button {
                                     selectedSpace = .library
                                     selectedFolderName = folder
@@ -605,7 +645,7 @@ struct MainWorkspaceView: View {
                                             .font(.system(size: 13.5, weight: .medium))
                                             .foregroundStyle(isFolderActive ? accentViolet : .secondary)
                                             .frame(width: 20, height: 20)
-                                        Text(folder)
+                                        Text(FolderPath.name(folder))
                                             .font(.system(size: 13, weight: isFolderActive ? .semibold : .regular))
                                             .foregroundStyle(isFolderActive ? Color.primary : Color.primary.opacity(0.82))
                                             .lineLimit(1)
@@ -616,25 +656,56 @@ struct MainWorkspaceView: View {
                                                 .foregroundStyle(.tertiary)
                                         }
                                     }
-                                    .padding(.horizontal, 12)
+                                    .padding(.leading, 12 + CGFloat(FolderPath.depth(folder)) * 16)
+                                    .padding(.trailing, 12)
                                     .frame(height: 33)
                                     .background(
                                         RoundedRectangle(cornerRadius: AegisDS.controlRadius)
-                                            .fill(isFolderActive ? accentViolet.opacity(0.13) : Color.clear)
+                                            .fill(isDropTarget ? accentViolet.opacity(0.25) : (isFolderActive ? accentViolet.opacity(0.13) : Color.clear))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: AegisDS.controlRadius)
+                                            .strokeBorder(isDropTarget ? accentViolet : Color.clear, lineWidth: 1.5)
                                     )
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .help(folder)
+                                .dropDestination(for: String.self) { ids, _ in
+                                    var moved = 0
+                                    for raw in ids {
+                                        if let id = UUID(uuidString: raw), let item = store.items.first(where: { $0.id == id }),
+                                           item.folderName != folder {
+                                            store.moveItem(item, toFolder: folder)
+                                            moved += 1
+                                        }
+                                    }
+                                    return moved > 0
+                                } isTargeted: { targeted in
+                                    folderDropTarget = targeted ? folder : (folderDropTarget == folder ? nil : folderDropTarget)
+                                }
                                 .contextMenu {
                                     Button {
                                         selectedSpace = .library
                                         store.createInstantMarkdownNote(folderName: folder)
                                     } label: {
-                                        Label("New Note in \(folder)", systemImage: "square.and.pencil")
+                                        Label("New Note in \(FolderPath.name(folder))", systemImage: "square.and.pencil")
+                                    }
+                                    Button {
+                                        newFolderNameInput = ""
+                                        subfolderParent = folder
+                                    } label: {
+                                        Label("New Sub-folder…", systemImage: "folder.badge.plus")
+                                    }
+                                    Button {
+                                        newFolderNameInput = FolderPath.name(folder)
+                                        folderBeingRenamed = folder
+                                    } label: {
+                                        Label("Rename…", systemImage: "pencil")
                                     }
                                     Divider()
                                     Button(role: .destructive) {
-                                        if selectedFolderName == folder { selectedFolderName = nil }
+                                        if let sel = selectedFolderName, FolderPath.contains(folder, sel) { selectedFolderName = FolderPath.parent(folder) }
                                         store.deleteFolder(named: folder)
                                     } label: {
                                         Label("Delete Folder", systemImage: "trash")
@@ -994,7 +1065,7 @@ struct MainWorkspaceView: View {
 
         let filteredItems = store.items.filter { item in
             if let folder = selectedFolderName {
-                guard item.folderName?.caseInsensitiveCompare(folder) == .orderedSame else { return false }
+                guard FolderPath.contains(folder, item.folderName) else { return false }
             }
             let matchesTab: Bool
             switch libraryFilter {
@@ -1586,6 +1657,7 @@ struct MainWorkspaceView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .draggable(item.id.uuidString)
         .contextMenu {
             libraryDocContextMenu(item)
         }
@@ -1611,7 +1683,7 @@ struct MainWorkspaceView: View {
                     Button {
                         store.moveItem(item, toFolder: folder)
                     } label: {
-                        Label(item.folderName == folder ? "\(folder) ✓" : folder, systemImage: "folder")
+                        Label(String(repeating: "    ", count: FolderPath.depth(folder)) + FolderPath.name(folder) + (item.folderName == folder ? " ✓" : ""), systemImage: "folder")
                     }
                 }
             }
@@ -1745,6 +1817,7 @@ struct MainWorkspaceView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .draggable(item.id.uuidString)
         .contextMenu {
             Button {
                 selectedSpace = .library
@@ -1764,7 +1837,7 @@ struct MainWorkspaceView: View {
                         Button {
                             store.moveItem(item, toFolder: folder)
                         } label: {
-                            Label(item.folderName == folder ? "\(folder) ✓" : folder, systemImage: "folder")
+                            Label(String(repeating: "    ", count: FolderPath.depth(folder)) + FolderPath.name(folder) + (item.folderName == folder ? " ✓" : ""), systemImage: "folder")
                         }
                     }
                 }

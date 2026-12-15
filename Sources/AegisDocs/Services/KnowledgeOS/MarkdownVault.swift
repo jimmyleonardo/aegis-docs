@@ -223,7 +223,11 @@ enum MarkdownVault {
 
     static func folder(for item: DocItem) -> String {
         if let f = item.folderName?.trimmingCharacters(in: .whitespacesAndNewlines), !f.isEmpty {
-            return f.replacingOccurrences(of: "/", with: "-")
+            // Sub-folders become real nested directories; each component is made filesystem-safe.
+            let bad = CharacterSet(charactersIn: "\\:*?\"<>|\n\r\t")
+            let parts = FolderPath.components(f).map { $0.components(separatedBy: bad).joined(separator: "-") }
+                .filter { $0 != "." && $0 != ".." && !$0.isEmpty }
+            if !parts.isEmpty { return parts.joined(separator: "/") }
         }
         return item.category.rawValue.replacingOccurrences(of: "/", with: "-")
     }
@@ -397,8 +401,10 @@ enum MarkdownVault {
             } else {
                 // A brand-new file created in the vault (e.g. from Obsidian).
                 let title = parsed.meta["title"] ?? url.deletingPathExtension().lastPathComponent
-                let parent = url.deletingLastPathComponent()
-                let folderName = parent.standardizedFileURL.path == root.standardizedFileURL.path ? nil : parent.lastPathComponent
+                let parentPath = url.deletingLastPathComponent().standardizedFileURL.path
+                let rootPath = root.standardizedFileURL.path
+                let folderName = parentPath == rootPath ? nil
+                    : String(parentPath.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 var item = DocItem(title: title, kind: .note, category: .other, notesMarkdown: parsed.body,
                                    tags: parsed.tags, folderName: folderName)
                 if let s = parsed.meta["status"] { item.docStatus = DocPageStatus(rawValue: s) }
