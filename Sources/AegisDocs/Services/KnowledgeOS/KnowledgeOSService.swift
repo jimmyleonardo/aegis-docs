@@ -356,9 +356,11 @@ final class KnowledgeOS {
             trimAndSaveQueue()
             return true
         } catch {
+            // The doc changed since detection, so the fix is stale. Drop it instead of counting it as a
+            // human rejection (rejections drive the adaptive auto-apply thresholds).
             if !quiet { store.showToast(error.localizedDescription) }
-            proposals[idx].status = .rejected
-            proposals[idx].resolvedAt = Date()
+            proposals.remove(at: idx)
+            track(TelemetryEvent(kind: "heal", name: "stale:\(proposal.kind.rawValue)", ok: false, detail: error.localizedDescription))
             trimAndSaveQueue()
             return false
         }

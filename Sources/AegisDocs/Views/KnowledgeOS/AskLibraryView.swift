@@ -103,7 +103,8 @@ struct AskLibraryView: View {
                         input = s
                         send()
                     } label: {
-                        Text(s).font(.system(size: 12.5)).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(s).font(.system(size: 12.5)).lineLimit(2)
+                            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                             .padding(12)
                             .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.07)))
