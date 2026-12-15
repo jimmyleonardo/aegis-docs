@@ -13,6 +13,8 @@
 
 ---
 
+> 📘 **New here?** Read the [User Guide (Bahasa Indonesia)](docs/USER_GUIDE.md), also available in-app under **Home → Guide**.
+
 ## Case study
 
 ### The problem

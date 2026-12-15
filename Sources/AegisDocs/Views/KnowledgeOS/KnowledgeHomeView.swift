@@ -7,6 +7,8 @@ struct KnowledgeHomeView: View {
     var onNavigate: (WorkspaceSpace) -> Void
 
     @State private var isShowingSettings = false
+    @State private var isShowingGuide = false
+    @AppStorage("KOS.hasSeenGuide") private var hasSeenGuide = false
 
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: Date())
@@ -48,6 +50,12 @@ struct KnowledgeHomeView: View {
                     subtitle: "Library health \(kos.healthScore)% · \(kos.pendingProposals.count) fix\(kos.pendingProposals.count == 1 ? "" : "es") waiting · \(kos.healMode.rawValue) mode"
                 ) {
                     HStack(spacing: 8) {
+                        Button {
+                            isShowingGuide = true
+                        } label: {
+                            Label("Guide", systemImage: "questionmark.circle")
+                        }
+                        .help("How to use AegisDocs")
                         HealModePicker()
                         Button {
                             Task { await kos.tick() }
@@ -111,6 +119,17 @@ struct KnowledgeHomeView: View {
         }
         .sheet(isPresented: $isShowingSettings) {
             KnowledgeSettingsSheet()
+        }
+        .sheet(isPresented: $isShowingGuide) {
+            KnowledgeGuideSheet(onNavigate: onNavigate)
+        }
+        .onAppear {
+            // Show the guide once, the first time someone opens Home (not in screenshot/demo automation).
+            let env = ProcessInfo.processInfo.environment
+            if env["AEGISDOCS_SHOW_GUIDE"] == "1" || (!hasSeenGuide && env["AEGISDOCS_START_SPACE"] == nil) {
+                hasSeenGuide = true
+                isShowingGuide = true
+            }
         }
     }
 
