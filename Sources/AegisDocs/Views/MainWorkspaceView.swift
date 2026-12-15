@@ -1031,15 +1031,10 @@ struct MainWorkspaceView: View {
                                 .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                                 .lineLimit(1)
                                 .frame(maxWidth: 160, alignment: .leading)
-                            Button {
+                            TabCloseButton {
                                 WebSessionRegistry.shared.removeSession(for: tab.id)
                                 store.closeTab(tab.id)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.tertiary)
                             }
-                            .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -2048,5 +2043,29 @@ struct MainWorkspaceView: View {
         if let first = store.items.first(where: { $0.title.localizedCaseInsensitiveContains(q) }) {
             store.openInTab(first)
         }
+    }
+}
+
+
+/// Tab close button with a comfortable 20pt hit area and hover feedback.
+private struct TabCloseButton: View {
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(isHovering ? .primary : .tertiary)
+                .frame(width: 20, height: 20)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.primary.opacity(isHovering ? 0.12 : 0))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help("Close tab (⌘W)")
     }
 }
