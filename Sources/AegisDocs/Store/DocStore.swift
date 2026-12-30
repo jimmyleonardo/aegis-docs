@@ -327,6 +327,24 @@ final class DocStore {
 
     // MARK: - iCloud Drive Sync
 
+    /// Reads a JSON file in a sync folder before merging. `.missing` is safe (nothing there yet);
+    /// `.unreadable` means the file (or its iCloud placeholder) exists but can't be decoded right now,
+    /// so the caller must NOT save over it.
+    private enum RemoteRead<T> { case missing, loaded(T), unreadable }
+
+    private func readRemote<T: Decodable>(_ type: T.Type, at url: URL) -> RemoteRead<T> {
+        let placeholder = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).icloud")
+        let exists = fileManager.fileExists(atPath: url.path)
+        let hasPlaceholder = fileManager.fileExists(atPath: placeholder.path)
+        guard exists || hasPlaceholder else { return .missing }
+        if let data = try? Data(contentsOf: url), let value = try? decoder.decode(T.self, from: data) {
+            return .loaded(value)
+        }
+        try? fileManager.startDownloadingUbiquitousItem(at: url)
+        return .unreadable
+    }
+
     private struct StorageConfig: Codable {
         var useICloudDrive: Bool
         var customSyncFolderPath: String?
@@ -374,8 +392,12 @@ final class DocStore {
 
         // Merge any existing library.json from target cloud folder so Mac #2 pulls existing docs safely!
         let remoteLib = targetDir.appendingPathComponent("library.json")
-        if let data = try? Data(contentsOf: remoteLib),
-           let remoteItems = try? decoder.decode([DocItem].self, from: data) {
+        switch readRemote([DocItem].self, at: remoteLib) {
+        case .unreadable:
+            showToast("The library in that folder isn't downloaded or readable yet. Try again in a moment — nothing was changed.")
+            return
+        case .missing: break
+        case .loaded(let remoteItems):
             let localIDs = Set(items.map(\.id))
             for r in remoteItems where !localIDs.contains(r.id) {
                 items.append(r)
@@ -422,8 +444,18 @@ final class DocStore {
 
             // Merge existing iCloud library + local library
             let cloudLibURL = targetDir.appendingPathComponent("library.json")
-            if let data = try? Data(contentsOf: cloudLibURL),
-               let cloudItems = try? decoder.decode([DocItem].self, from: data) {
+            let cloudPathsURL = targetDir.appendingPathComponent("learning_paths.json")
+            let cloudLib = readRemote([DocItem].self, at: cloudLibURL)
+            let cloudPathsRead = readRemote([LearningPath].self, at: cloudPathsURL)
+            if case .unreadable = cloudLib {
+                showToast("iCloud is still downloading your library. Try again in a moment — nothing was changed.")
+                return
+            }
+            if case .unreadable = cloudPathsRead {
+                showToast("iCloud is still downloading your learning paths. Try again in a moment — nothing was changed.")
+                return
+            }
+            if case .loaded(let cloudItems) = cloudLib {
                 let localIDs = Set(items.map(\.id))
                 for cItem in cloudItems where !localIDs.contains(cItem.id) {
                     items.append(cItem)
@@ -431,9 +463,7 @@ final class DocStore {
             }
 
             // Merge existing iCloud learning paths + local paths
-            let cloudPathsURL = targetDir.appendingPathComponent("learning_paths.json")
-            if let data = try? Data(contentsOf: cloudPathsURL),
-               let cloudPaths = try? decoder.decode([LearningPath].self, from: data) {
+            if case .loaded(let cloudPaths) = cloudPathsRead {
                 let localIDs = Set(learningPaths.map(\.id))
                 for cPath in cloudPaths where !localIDs.contains(cPath.id) {
                     learningPaths.append(cPath)
