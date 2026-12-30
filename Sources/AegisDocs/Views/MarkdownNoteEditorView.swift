@@ -104,14 +104,13 @@ struct MarkdownNoteEditorView: View {
                     Group {
                         switch mode {
                         case .edit:
-                            markdownEditorPane
-                                .frame(maxWidth: AegisDS.readingMaxWidth)
-                                .frame(maxWidth: .infinity)
+                            // Full-width scroll area; the reading column is centered inside it.
+                            markdownEditorPane(columnWidth: AegisDS.readingMaxWidth)
                         case .preview:
                             markdownPreviewPane
                         case .split:
                             HSplitView {
-                                markdownEditorPane
+                                markdownEditorPane(columnWidth: nil)
                                     .frame(minWidth: 260, maxWidth: .infinity)
                                 markdownPreviewPane
                                     .frame(minWidth: 260, maxWidth: .infinity)
@@ -633,7 +632,7 @@ struct MarkdownNoteEditorView: View {
         return String(lastLine.dropFirst())
     }
 
-    private var markdownEditorPane: some View {
+    private func markdownEditorPane(columnWidth: CGFloat?) -> some View {
         VStack(spacing: 0) {
             if let wikiQ = activeWikiAutocompleteQuery {
                 liveWikiAutocompleteBar(query: wikiQ)
@@ -641,24 +640,33 @@ struct MarkdownNoteEditorView: View {
                 liveSlashCommandBar(query: slashQ)
             }
 
-            ZStack(alignment: .topLeading) {
+            ZStack(alignment: .top) {
+                MarkdownTextView(
+                    text: $draftMarkdown,
+                    fontSize: 14.5 * textZoom,
+                    lineSpacing: 5 * textZoom,
+                    maxColumnWidth: columnWidth
+                )
+                .onChange(of: draftMarkdown) { _, _ in scheduleAutoSave() }
+
+                // Fade lines into the header instead of slicing them at the edge.
+                LinearGradient(
+                    colors: [Color(nsColor: .textBackgroundColor), Color(nsColor: .textBackgroundColor).opacity(0)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 22)
+                .padding(.trailing, 16) // keep the scrollbar uncovered
+                .allowsHitTesting(false)
+
                 if draftMarkdown.isEmpty {
                     Text("Start writing Markdown...\n\nTip: Type [[ to autocomplete WikiLinks, or type / on a new line for Notion-style blocks.")
-                        .font(.system(size: 14, design: .monospaced))
+                        .font(.system(size: 14 * textZoom, design: .monospaced))
                         .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 28)
+                        .frame(maxWidth: columnWidth.map { $0 - 72 } ?? .infinity, alignment: .leading)
+                        .padding(.horizontal, 41)
                         .padding(.vertical, 18)
                         .allowsHitTesting(false)
                 }
-
-                TextEditor(text: $draftMarkdown)
-                    .font(.system(size: 14.5 * textZoom, design: .monospaced))
-                    .lineSpacing(5 * textZoom)
-                    .scrollContentBackground(.hidden)
-                    // Vertical inset lives inside the scroll view; outer padding would clip text mid-line.
-                    .contentMargins(.vertical, 18, for: .scrollContent)
-                    .padding(.horizontal, 36)
-                    .onChange(of: draftMarkdown) { _, _ in scheduleAutoSave() }
             }
         }
     }
