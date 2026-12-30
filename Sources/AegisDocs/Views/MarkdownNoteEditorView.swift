@@ -20,6 +20,8 @@ enum MarkdownEditorMode: String, CaseIterable, Identifiable {
 
 struct MarkdownNoteEditorView: View {
     @Environment(DocStore.self) private var store
+    /// Text zoom for the editor and preview (⌘+ / ⌘− / ⌘0), persisted across launches.
+    @AppStorage("editorTextZoom") private var textZoom: Double = 1.0
     let item: DocItem
 
     @State private var draftTitle: String = ""
@@ -288,6 +290,25 @@ struct MarkdownNoteEditorView: View {
                 Text(isDirty ? "Saving..." : "Saved")
                     .font(.caption2.monospaced())
                     .foregroundStyle(isDirty ? .orange : .secondary)
+
+                HStack(spacing: 0) {
+                    Button { setTextZoom(textZoom - 0.1) } label: { Image(systemName: "textformat.size.smaller") }
+                        .buttonStyle(AegisIconButtonStyle())
+                        .keyboardShortcut("-", modifiers: .command)
+                        .help("Smaller Text (⌘−)")
+                    Button { setTextZoom(1.0) } label: {
+                        Text("\(Int((textZoom * 100).rounded()))%")
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(minWidth: 38)
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("0", modifiers: .command)
+                    .help("Reset Text Size (⌘0)")
+                    Button { setTextZoom(textZoom + 0.1) } label: { Image(systemName: "textformat.size.larger") }
+                        .buttonStyle(AegisIconButtonStyle())
+                        .keyboardShortcut("=", modifiers: .command)
+                        .help("Larger Text (⌘+)")
+                }
 
                 Button {
                     isShowingFindBar.toggle()
@@ -564,6 +585,7 @@ struct MarkdownNoteEditorView: View {
                             }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -630,11 +652,12 @@ struct MarkdownNoteEditorView: View {
                 }
 
                 TextEditor(text: $draftMarkdown)
-                    .font(.system(size: 14.5, design: .monospaced))
-                    .lineSpacing(5)
+                    .font(.system(size: 14.5 * textZoom, design: .monospaced))
+                    .lineSpacing(5 * textZoom)
                     .scrollContentBackground(.hidden)
+                    // Vertical inset lives inside the scroll view; outer padding would clip text mid-line.
+                    .contentMargins(.vertical, 18, for: .scrollContent)
                     .padding(.horizontal, 36)
-                    .padding(.vertical, 18)
                     .onChange(of: draftMarkdown) { _, _ in scheduleAutoSave() }
             }
         }
@@ -756,11 +779,16 @@ struct MarkdownNoteEditorView: View {
         }
     }
 
+    private func setTextZoom(_ value: Double) {
+        textZoom = min(2.0, max(0.7, (value * 10).rounded() / 10))
+    }
+
     private var markdownPreviewPane: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 ObsidianMarkdownRenderer(
                     markdown: draftMarkdown,
+                    zoom: textZoom,
                     onTapWikiLink: { wikiTarget in
                         store.openOrCreateWikiLink(title: wikiTarget)
                     },
@@ -1234,6 +1262,7 @@ struct MarkdownNoteEditorView: View {
 struct ObsidianMarkdownRenderer: View {
     @Environment(DocStore.self) private var store
     let markdown: String
+    var zoom: Double = 1.0
     let onTapWikiLink: (String) -> Void
     var onToggleChecklistLine: ((Int) -> Void)? = nil
 
@@ -1293,10 +1322,10 @@ struct ObsidianMarkdownRenderer: View {
 
     var body: some View {
         let blocks = parseBlocks(markdown)
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14 * zoom) {
             if blocks.isEmpty {
                 Text("Preview will appear here as you type...")
-                    .font(.callout)
+                    .font(.system(size: 12 * zoom))
                     .foregroundStyle(.tertiary)
             } else {
                 ForEach(blocks) { block in
@@ -1314,8 +1343,8 @@ struct ObsidianMarkdownRenderer: View {
                 Text(inlineAttributed(text))
                     .font(
                         level == 1
-                        ? .system(size: 25, weight: .bold)
-                        : (level == 2 ? .system(size: 19.5, weight: .bold) : .system(size: 16, weight: .semibold))
+                        ? .system(size: 25 * zoom, weight: .bold)
+                        : (level == 2 ? .system(size: 19.5 * zoom, weight: .bold) : .system(size: 16 * zoom, weight: .semibold))
                     )
                     .textSelection(.enabled)
                 if level == 1 {
@@ -1332,7 +1361,7 @@ struct ObsidianMarkdownRenderer: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text(language.isEmpty ? "CODE" : language.uppercased())
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.system(size: 10 * zoom, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button {
@@ -1342,9 +1371,9 @@ struct ObsidianMarkdownRenderer: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "doc.on.doc")
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 10 * zoom))
                                 Text("Copy")
-                                    .font(.system(size: 10.5, weight: .medium))
+                                    .font(.system(size: 10.5 * zoom, weight: .medium))
                             }
                             .foregroundStyle(.secondary)
                         }
@@ -1358,7 +1387,7 @@ struct ObsidianMarkdownRenderer: View {
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         Text(SyntaxHighlighter.highlight(code, language: language.isEmpty ? "swift" : language))
-                            .font(.system(size: 13, design: .monospaced))
+                            .font(.system(size: 13 * zoom, design: .monospaced))
                             .lineSpacing(4)
                             .textSelection(.enabled)
                             .padding(14)
@@ -1376,12 +1405,12 @@ struct ObsidianMarkdownRenderer: View {
         case .callout(_, let kind, let text):
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: kind.icon)
-                    .font(.callout)
+                    .font(.system(size: 12 * zoom))
                     .foregroundStyle(kind.color)
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(kind.rawValue)
-                        .font(.caption.weight(.bold))
+                        .font(.system(size: 10 * zoom).weight(.bold))
                         .foregroundStyle(kind.color)
                     lineWithWikiLinks(text)
                 }
@@ -1397,7 +1426,7 @@ struct ObsidianMarkdownRenderer: View {
                 HStack(spacing: 0) {
                     ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
                         Text(inlineAttributed(h))
-                            .font(.caption.weight(.bold))
+                            .font(.system(size: 10 * zoom).weight(.bold))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
@@ -1411,7 +1440,7 @@ struct ObsidianMarkdownRenderer: View {
                         ForEach(Array(headers.indices), id: \.self) { colIdx in
                             let cell = colIdx < row.count ? row[colIdx] : ""
                             Text(inlineAttributed(cell))
-                                .font(.callout)
+                                .font(.system(size: 12 * zoom))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
@@ -1438,7 +1467,7 @@ struct ObsidianMarkdownRenderer: View {
                     onToggleChecklistLine?(lineIndex)
                 } label: {
                     Image(systemName: checked ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 15))
+                        .font(.system(size: 15 * zoom))
                         .foregroundStyle(checked ? Color.green : Color.secondary)
                         .padding(.top, 1)
                 }
@@ -1453,7 +1482,7 @@ struct ObsidianMarkdownRenderer: View {
         case .bullet(_, let text):
             HStack(alignment: .top, spacing: 8) {
                 Text("•")
-                    .font(.body.bold())
+                    .font(.system(size: 13 * zoom).bold())
                     .foregroundStyle(AegisDS.accent)
                 lineWithWikiLinks(text)
             }
@@ -1472,7 +1501,7 @@ struct ObsidianMarkdownRenderer: View {
         let wikiTargets = KnowledgeGraphEngine.extractWikiLinks(from: text)
         VStack(alignment: .leading, spacing: 6) {
             Text(inlineAttributed(text))
-                .font(.system(size: 14.5))
+                .font(.system(size: 14.5 * zoom))
                 .lineSpacing(6)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1485,9 +1514,9 @@ struct ObsidianMarkdownRenderer: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.up.right.square")
-                                    .font(.caption2)
+                                    .font(.system(size: 10 * zoom))
                                 Text("[[\(target)]]")
-                                    .font(.caption.weight(.semibold))
+                                    .font(.system(size: 10 * zoom).weight(.semibold))
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -1619,7 +1648,7 @@ struct ObsidianMarkdownRenderer: View {
                         .overlay(RoundedRectangle(cornerRadius: AegisDS.cardRadius).stroke(AegisDS.cardBorder, lineWidth: 1))
                 } else {
                     Label("Missing image: \(filename)", systemImage: "photo.badge.exclamationmark")
-                        .font(.caption)
+                        .font(.system(size: 10 * zoom))
                         .foregroundStyle(.secondary)
                         .padding(10)
                         .background(AegisDS.cardFill)
@@ -1643,7 +1672,7 @@ struct ObsidianMarkdownRenderer: View {
                             .clipShape(RoundedRectangle(cornerRadius: AegisDS.cardRadius))
                     case .failure:
                         Label("Failed to load image: \(source)", systemImage: "photo.badge.exclamationmark")
-                            .font(.caption)
+                            .font(.system(size: 10 * zoom))
                             .foregroundStyle(.secondary)
                     default:
                         ProgressView().padding(16)
@@ -1653,7 +1682,7 @@ struct ObsidianMarkdownRenderer: View {
 
             if !alt.isEmpty {
                 Text(alt)
-                    .font(.caption)
+                    .font(.system(size: 10 * zoom))
                     .foregroundStyle(.secondary)
             }
         }
