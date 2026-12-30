@@ -268,6 +268,9 @@ struct MainWorkspaceView: View {
                         }
                         .help("Toggle Built-in AI Librarian (Ollama / BYOK)")
                     }
+
+                    // Keep the last button off the window edge (toolbar items ignore .padding).
+                    Color.clear.frame(width: 10, height: 1)
                 }
             }
         }
